@@ -67,4 +67,6 @@ Pass on Linux packages from `package:local` only. An AppImage from `npm run pack
 | `npm run release -- keygen FILE` | makes a key for signing updates |
 | `npm run release -- build --key NAME=FILE` | puts the packages and the signed version file into `release/` |
 
+With each version the workflow [Packages](../.github/workflows/packages.yml) fetches the packages from the download address, installs them on Linux, Windows and macOS, on Intel and ARM, and works with them before Astwerk offers the version.
+
 The installed app reads the version file at `updates.feed` in `package.json` and accepts it only with a signature by one of `updates.keys`. The file names each package with its SHA-256. Nothing is downloaded from an address outside of `updates.downloads`.

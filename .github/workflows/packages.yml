@@ -1,0 +1,64 @@
+# The packages of a version, fetched like everybody gets them and used like a person would, on a computer of every kind they are made for.
+# The tag of a version starts this, before Astwerk offers the version. Started by hand, it takes the version in package.json.
+name: Packages
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: packages-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, file: Linux-x64.AppImage }
+          - { os: ubuntu-24.04-arm, file: Linux-arm64.AppImage }
+          - { os: windows-latest, file: Windows-x64.exe }
+          - { os: windows-11-arm, file: Windows-arm64.exe }
+          - { os: macos-26, file: macOS-arm64.dmg }
+          - { os: macos-26-intel, file: macOS-x64.dmg }
+    name: ${{ matrix.file }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Fetch the package
+        run: |
+          address=$(node -p 'const { version, updates } = require("./package.json"); new URL(version, updates.downloads).href')
+          curl --fail --silent --show-error --retry 3 --create-dirs --output "package/Astwerk-${{ matrix.file }}" "$address/Astwerk-${{ matrix.file }}"
+          chmod +x package/* && node -p 'require("node:crypto").hash("sha256", fs.readFileSync(process.argv[1]))' package/*
+      - name: Install Claude Code and Codex
+        run: npm install --global --no-audit --no-fund @anthropic-ai/claude-code @openai/codex
+      - name: Work with it on Linux
+        if: runner.os == 'Linux'
+        run: xvfb-run -a node --disable-warning=ExperimentalWarning tools/start-check.mjs package/* pictures
+      - name: Work with it on Windows
+        if: runner.os == 'Windows'
+        run: node --disable-warning=ExperimentalWarning tools/start-check.mjs package/* pictures
+      - name: Work with it on a Mac
+        if: runner.os == 'macOS'
+        run: node --disable-warning=ExperimentalWarning tools/mac-check.mjs package/* pictures
+      # Damaged files, a large archive, what the system is asked to open, and a browser that comes in through a relay on this computer.
+      - name: Look closer
+        if: "!cancelled() && runner.os != 'Windows'"
+        run: node --disable-warning=ExperimentalWarning tools/test-appimage.mjs "${{ runner.os == 'macOS' && '/Applications/Astwerk.app/Contents/MacOS/Astwerk' || format('package/Astwerk-{0}', matrix.file) }}" --audit --ai --web --large
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: "!cancelled()"
+        with:
+          name: pictures-${{ matrix.file }}
+          path: pictures
+          retention-days: 7
