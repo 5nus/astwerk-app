@@ -30,7 +30,7 @@ Gib {"publish":false} aus bei erfundenen Fakten, falschen Voraussetzungen, Wiede
 
 const system = (content) => ({ role: "system", content }), user = (content) => ({ role: "user", content: typeof content === "string" ? content : JSON.stringify(content) }), own = (answer) => ({ role: "assistant", content: JSON.stringify(answer) });
 /** Asks for one JSON object. Many models put it into a code block. */
-async function answerTo(ask, messages) {
+export async function answerTo(ask, messages) {
   const text = await ask(messages);
   try { return JSON.parse(text.trim().replace(/^```(?:json)?\s*|\s*```$/gi, "")); } catch { return refuse(); }
 }

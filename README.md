@@ -61,7 +61,7 @@ Astwerk uses the network for this:
 
 - About once a day it looks for a new version. The request says nothing about you or your projects.
 - For a web page you add as a source, it fetches title, description and picture. For a DOI, it asks doi.org for the details.
-- The project assistant sends excerpts of the projects you choose to the model you choose. It is off until you switch it on.
+- The project assistant sends excerpts of the projects you choose to the model you choose. It is off until you switch it on. In **To-do list → Organize inbox**, preview where tasks belong. You can separately allow automatic filing for each project. While the app runs, it then files new tasks and checks new uploads for missing tasks. It can create topics, folders and tasks linked to their source. You can revoke this permission in the same dialog.
 
 What a connected AI app reads goes to the provider of that app.
 

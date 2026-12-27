@@ -106,7 +106,7 @@ export function undoChange(db, id, token, actor, group) {
     if (undo.rev !== rev) throw conflict("Neuere Änderungen würden überschrieben. Rückgängig verweigert.", rev, { project });
     restoreBase(db, project, undo.version, rest);
     db.run("DELETE FROM history_undo WHERE project_id = ?", project);
-    db.touch(project, actor, "Änderungssatz rückgängig gemacht");
+    db.touch(project, actor, "Änderungssatz rückgängig gemacht", null, { undone: token });
     return { revision: projectOf(db, project).rev, undone: true };
   });
 }

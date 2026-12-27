@@ -41,6 +41,10 @@ An entry has a kind (topic, note, document, source, finding, question, decision,
 
 The project assistant (`assistant*.mjs`) works the other way round: Astwerk asks a model and may put its answer as a note at the mind map. It runs through Codex, Claude Code, Ollama or an API key. It is off by default.
 
+The to-do inbox can propose folders from existing topic links locally. The person can ask the assistant for the remaining topics and confirm a selection from a revision-bound preview. Automatic filing requires a separate project grant, the enabled assistant and write access. Commit hooks record pending task and upload IDs in the local assistant configuration. Only the running board processes them, including changes made through MCP while it was closed. Changing the assistant or revoking access invalidates the grant. It is excluded from project exports and cleared on restore.
+
+The model sees bounded excerpts and returns candidate groupings. The server checks IDs, duplicate tasks and verbatim evidence for new tasks, asks the model to verify candidates, then builds a restricted change set itself. It checks access and revision again before committing the task, source link, topics and folders as one undoable step. Existing manual assignments and completed tasks are left intact. The UI shows uncertain assignments for review. Model judgments can be wrong.
+
 `src/relay` is a separate service that passes calls from ChatGPT in the browser to an open Astwerk app. The app contains the other end of it (`browser-chat.mjs`), which is why the service and its tests are here. `chatgptRelay` in `package.json` is empty, so the app offers nothing of it.
 
 ## Interface

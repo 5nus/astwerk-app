@@ -139,7 +139,10 @@ export function keepTemporary(db, project, id, { parent = "auto", kind, title },
     if (kind !== undefined && kind !== fields.kind) Object.assign(fields, { kind, status: undefined });
     const entry = addItem(db, row.project_id, fields, { actor, log: false, review });
     remove(db, row);
-    db.touch(row.project_id, actor, `„${entry.title}“ aus dem temporären Bereich übernommen`, entry.id);
+    // Text imports join the personal note and file. Only the file can be
+    // evidence for a new task. SQLite counts Unicode code points in substr.
+    const skip = row.file && !fields.file && row.body ? Array.from(row.body).length + 2 : 0;
+    db.touch(row.project_id, actor, `„${entry.title}“ aus dem temporären Bereich übernommen`, entry.id, { upload: !!row.file, skip });
     return entry;
   });
 }

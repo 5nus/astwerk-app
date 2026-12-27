@@ -98,7 +98,7 @@ export function importCsl(db, project, records, { parent = "auto", origin = "Lit
  * entry or, with `replace`, the attachment of an existing one. A replaced file
  * stays in the history.
  */
-export function saveFile(db, id, { name, mime, bytes, title = "", parent = "auto", origin, replace }, { limit, actor = PERSON, review = false }) {
+export function saveFile(db, id, { name, mime, bytes, title = "", parent = "auto", origin, replace }, { limit, actor = PERSON, review = false, upload = true }) {
   checkFile(bytes.length);
   if (bytes.length > limit) throw new UserError(`Die Datei ist größer als ${Math.floor(limit / MiB)} MiB.`, 413);
   const type = identify(bytes, { name, mime }), heading = type.mime === "text/markdown" ? headingOf(new TextDecoder().decode(bytes.subarray(0, 64 * 1024))) : null;
@@ -106,12 +106,12 @@ export function saveFile(db, id, { name, mime, bytes, title = "", parent = "auto
   return db.write(() => {
     const { id: project } = projectOf(db, id), sha = storeBytes(db, bytes);
     if (replace === undefined || replace === null) return addItem(db, project, { title: title || (heading && prefix(heading, 500)) || type.name.replace(/\.\w+$/, ""), kind: type.category === "image" ? "source" : "document",
-      parent, origin: origin ?? actor, file: sha, fileName: type.name, mime: type.mime }, { actor, review });
+      parent, origin: origin ?? actor, file: sha, fileName: type.name, mime: type.mime }, { actor, review, upload });
     const old = itemOf(db, replace);
     if (old.project !== project) throw new UserError("Der zu ersetzende Eintrag gehört zu einem anderen Projekt.");
     if (!old.file) throw new UserError(`Eintrag #${old.id} hat keinen Dateianhang, der ersetzt werden kann.`);
     db.run("UPDATE items SET file = ?, file_name = ?, mime = ?, title = ?, review = ?, updated_at = ? WHERE id = ?", sha, type.name, type.mime, title || old.title, Number(review || old.review), now(), old.id);
-    db.touch(project, actor, `Anhang von „${old.title}“ ersetzt: ${old.fileName ?? "–"} (${old.file.slice(0, 12)}) → ${type.name} (${sha.slice(0, 12)})`, old.id);
+    db.touch(project, actor, `Anhang von „${old.title}“ ersetzt: ${old.fileName ?? "–"} (${old.file.slice(0, 12)}) → ${type.name} (${sha.slice(0, 12)})`, old.id, { upload });
     return itemOf(db, old.id);
   });
 }
@@ -137,7 +137,7 @@ export function attach(db, project, { name, mime = "application/octet-stream", b
   }
   if (isMarkdown(name, mime)) {
     if (alpha() && identify(bytes, { name, mime }).category !== "text") throw new UserError("Für einen Texteintrag wird eine UTF-8-Textdatei benötigt.", 415);
-    return [addItem(db, project, { ...noteFields(content(), name), parent, origin: sourceOf(name) }, by)];
+    return [addItem(db, project, { ...noteFields(content(), name), parent, origin: sourceOf(name) }, { ...by, upload: true })];
   }
   return [saveFile(db, project, { name, mime, bytes, parent, origin: sourceOf(name) }, { limit: FILE_LIMIT_BOARD, ...by })];
 }

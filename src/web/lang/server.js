@@ -2,6 +2,8 @@
 // connected AI apps read it. {name} stands for any text. tools/texts.mjs says
 // which messages are missing here.
 const MESSAGES = {
+  "Die Zuordnung ist nicht mehr möglich. Bitte den Eingang erneut prüfen.": "This filing plan can no longer be applied. Review the inbox again.",
+  "Bitte weniger Aufgaben auf einmal einsortieren.": "Please file fewer tasks at a time.",
   "Der Textanfang liegt innerhalb eines Zeichens. Bitte den angegebenen offset verwenden.": "The start is inside a character. Please use the indicated offset.",
   "Die Tabelle enthält ungültige Textdaten.": "The table contains invalid text data.",
   "Ungültiges Bildschirmfoto.": "Invalid screenshot.",

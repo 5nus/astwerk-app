@@ -1,6 +1,7 @@
 // Which topics a task belongs to: the one it is filed under and every one it
 // is linked with. AI apps assign with an ordinary link, and export, rights and
 // deletion treat it as one. The folders of the to-do list are separate.
+import { taskTopics } from "../../shared/task-topics.mjs";
 import { createOnce } from "./api.js";
 import { t } from "./i18n.js";
 import { S, isTopic, item, reload } from "./model.js";
@@ -12,10 +13,7 @@ export function assignmentOf({ relation, from, to }) {
 }
 /** task → the numbers of its topics, for one pass over the project. */
 export function assignments() {
-  const map = new Map(), add = (task, topic) => { if (!map.has(task)) map.set(task, new Set()); map.get(task).add(topic); };
-  for (const { id, kind, parent } of S.data.items) if (kind === "task" && isTopic(item(parent))) add(id, parent);
-  for (const link of S.data.links) { const found = assignmentOf(link); if (found) add(found.task.id, found.topic.id); }
-  return map;
+  return taskTopics(S.data.items, S.data.links);
 }
 export const topicsOfTask = (id) => [...assignments().get(Number(id)) ?? []].map(item);
 /** The tasks of exactly this topic, not those of its subtopics. */

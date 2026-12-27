@@ -7,6 +7,7 @@ import { allProjects, findElsewhere, mentionedElsewhere, mergeAcross, resolveRef
 import { AREAS } from "../shared/areas.mjs";
 import { mentionOf } from "../shared/references.mjs";
 import { areaBoard, setArea } from "./areas.mjs";
+import { filingNotice } from "./assistant-queue.mjs";
 import { sourceEntries, toCsl } from "./bibliography.mjs";
 import { toBibtex } from "./bibtex.mjs";
 import { once } from "./board-receipts.mjs";
@@ -220,7 +221,7 @@ function latestBoard(db) {
 }
 
 /** `connections`, `updates` and `support` belong to the app on a computer: it connects others there, renews itself and can say what went wrong. */
-export function boardRoutes(on, db, { connections, updates, support } = {}) {
+export function boardRoutes(on, db, { connections, updates, support, assistant } = {}) {
   const readBoard = latestBoard(db);
   const change = (id, body, operations) => applyChanges(db, id, { ...body, expected_revision: revisionOf(body), operations }, { actor: PERSON, review: false });
   const move = (id, body, entries) => change(id, { expected_revision: body.expected_revision }, [{ op: "move", entries }]);
@@ -276,7 +277,8 @@ export function boardRoutes(on, db, { connections, updates, support } = {}) {
   on("POST", "/projects/:id/unarchive", ({ params: [id], body }) => onSeen(id, body, () => projects.setArchived(db, id, false)));
   on("GET", "/projects/:id/rev", ({ params: [id] }) => {
     sweepTemporary(db); // open views notice within a second that something expired
-    return { rev: project(db, id).rev, temporaryRevision: temporaryRevision(db, id), workspaceRevision: db.get("SELECT rev FROM workspace_layout WHERE id = 1")?.rev ?? 0 };
+    return { rev: project(db, id).rev, temporaryRevision: temporaryRevision(db, id), workspaceRevision: db.get("SELECT rev FROM workspace_layout WHERE id = 1")?.rev ?? 0,
+      filing: assistant ? filingNotice(db, id) : undefined };
   });
   on("GET", "/projects/:id/briefing", ({ params: [id], query }) => briefing(db, id, query.get("focus")));
   on("GET", "/projects/:id/scratchpad", ({ params: [id] }) => projects.scratchpad(db, id));

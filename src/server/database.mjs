@@ -227,8 +227,9 @@ export class Database {
     }
   }
 
-  /** Raises the project's revision; the line appears in its activity log. */
-  touch(project, actor, summary = "", item = null) {
+  /** Raises the project's revision. Only the item and summary go into the
+   * activity log. Commit hooks can also see upload, filing and undo flags. */
+  touch(project, actor, summary = "", item = null, flags = {}) {
     const at = now();
     this.run("UPDATE projects SET rev = rev + 1, updated_at = ? WHERE id = ?", at, project);
     const { projects } = this.change;
@@ -236,7 +237,7 @@ export class Database {
     const info = projects.get(project);
     info.touches++;
     info.actors.add(actor);
-    if (summary) info.lines.push({ at, actor, summary, item });
+    if (summary) info.lines.push({ ...flags, at, actor, summary, item });
   }
 
   /** Entries this transaction touched so far; 0 stands for the project's links. */

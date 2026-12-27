@@ -7,6 +7,7 @@
 // copy is used only while the stored version, its hash and the revision still
 // match; a write by another process makes it load again.
 import { hash } from "node:crypto";
+import { queueChanges } from "./assistant-queue.mjs";
 import { UserError } from "./errors.mjs";
 import { now } from "./database.mjs";
 
@@ -281,7 +282,10 @@ const eventChange = ({ op, item, itemId, kind, detail, fields }) => ({
 export function record(db, change) {
   change.newest = new Map();
   if (change.projects.size) change.stamp = db.get("PRAGMA data_version").data_version;
-  for (const [id, info] of change.projects) change.newest.set(id, recordProject(db, id, info, change.started));
+  for (const [id, info] of change.projects) {
+    change.newest.set(id, recordProject(db, id, info, change.started));
+    queueChanges(db, id, info);
+  }
   recordEvents(db, change.projects, change.audit);
   change.audit?.afterRecord?.();
 }

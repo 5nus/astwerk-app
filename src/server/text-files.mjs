@@ -63,6 +63,6 @@ export function saveTextFile(db, id, { text, file }) {
     if (!next.trim()) throw new UserError("Die Datei ist leer.");
     const bytes = Buffer.from((marked ? MARK : "") + withEndings(before, next, item.mime, endings));
     if (bytes.length > LIMIT) throw tooLarge();
-    return saveFile(db, item.project, { name: item.fileName, mime: item.mime, bytes, replace: item.id }, { limit: LIMIT });
+    return saveFile(db, item.project, { name: item.fileName, mime: item.mime, bytes, replace: item.id }, { limit: LIMIT, upload: false });
   });
 }

@@ -101,7 +101,7 @@ export function checkSuccessors(db, project) {
  * Adds one entry. Without a parent (or with "auto") it goes under the topic
  * that fits best. links: [{ to, relation }] leaves the new entry, [{ from, relation }] reaches it.
  */
-export function addItem(db, project, fields, { actor = PERSON, log = true, review = false } = {}) {
+export function addItem(db, project, fields, { actor = PERSON, log = true, review = false, upload = false } = {}) {
   if (!isObject(fields)) throw new UserError("Ein Eintrag wird als Objekt angegeben.");
   const links = fields.links ?? [];
   if (!Array.isArray(links) || !links.every((link) => isObject(link) && (link.from ?? link.to) != null)) throw new UserError("links muss eine Liste mit from oder to sein.");
@@ -122,7 +122,7 @@ export function addItem(db, project, fields, { actor = PERSON, log = true, revie
     owner, parent, kind, title, body, status, text(fields.origin ?? actor, "Herkunft", 200), webUrl(fields.url), fields.file ?? null, fields.fileName ?? null, fields.mime ?? null,
     Number(review || fields.review === true), at, at, json(mergeBibliography(null, fields.bibliography)), certainty, successor, json(normalizeMetadata(fields.metadata))).lastInsertRowid);
     for (const { from, to, relation = "relates" } of links) link(db, from ?? id, from ? id : to, relation, { actor, log: false });
-    db.touch(owner, actor, log ? `${KIND_LABEL[kind]} „${title}“ hinzugefügt` : "", id);
+    db.touch(owner, actor, log ? `${KIND_LABEL[kind]} „${title}“ hinzugefügt` : "", id, { upload });
     return { ...item(db, id), placedUnder: placed };
   });
 }

@@ -66,7 +66,7 @@ export async function createTask(title, body = "", folder = spot().folder, topic
   let id;
   if (!title.trim()) return;
   await save([{ op: "create", ref: "@task", parent: null, fields: { kind: "task", title: title.trim(), status: "open", body } },
-    { op: "file_task", id: "@task", folders },
+    ...(folders.length ? [{ op: "file_task", id: "@task", folders }] : []),
     ...(topic ? [{ op: "assign_task", id: "@task", topics: [topic], add_only: true }] : [])], ({ refs }) => {
     id = refs["@task"];
     const shown = folders.includes(folder) ? folder : folders[0] ?? INBOX, here = enter(shown, id);

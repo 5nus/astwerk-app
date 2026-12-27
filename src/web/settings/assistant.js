@@ -30,8 +30,9 @@ const check = (name, on, label, more = "") => html`<label><input type="checkbox"
 const select = (name, label, options, more = "") => html`<label>${label}<select name="${name}" ${more}>${options.map(([value, text]) => html`<option value="${value}" ${value === choice[name] && "selected"}>${text}</option>`)}</select></label>`;
 
 function projectRow({ id, name, aiAccess }) {
-  const { lastSuccess, running, error, hiddenNotes = [] } = saved.analyses.find(({ project }) => project === id) ?? {}, blocked = aiAccess === "none";
+  const { lastSuccess, running, error, automatic, hiddenNotes = [] } = saved.analyses.find(({ project }) => project === id) ?? {}, blocked = aiAccess === "none";
   return html`<div>${check("project", picked().includes(id), html`<span>${name}${blocked && html` <small>${t("(blocked under “AI access per project”)")}</small>`}</span>`, html`value="${id}" ${blocked && "disabled"}`)}
+    ${automatic && html`<small>${t("Automatic filing is on for this project.")}</small>`}
     ${lastSuccess && html`<small>${seen(lastSuccess)}</small>`}${running && html`<small>${t("The assistant is reading …")}</small>`}${error && html`<small class="assistant-error">${serverText(error)}</small>`}
     ${!!hiddenNotes.length && !blocked && html`<details class="grant-more"><summary>${t("Hidden margin notes ({n})", { n: hiddenNotes.length })}</summary>
       ${hiddenNotes.map(({ id: ink, text }) => html`<div class="row-btns"><span>${text}</span>${button(html`data-restore="${id}" data-note="${ink}"`, t("Show again"))}</div>`)}</details>`}</div>`;
@@ -59,7 +60,7 @@ function options() {
     ${problem && html`<p class="assistant-error" data-catalog-error>${problem}</p>`}
     <fieldset class="grant-projects"><legend>${t("Projects it may look at")}</legend>${projects().length ? projects().map(projectRow) : note(t("Create a project first."))}</fieldset>
     ${check("read", read, t("Allow the model to read the chosen projects"), html`aria-describedby="read-scope"`)}
-    ${disclosure(t("The assistant only leaves margin notes. It changes no entries, tasks or files."), "read-scope")}
+    ${disclosure(t("By default, the assistant only leaves margin notes. You can separately allow automatic filing and task creation under “Organize inbox” in each project’s to-do list."), "read-scope")}
     <div class="row-btns">${button(html`name="test" ${(!known() || !read) && "disabled"}`, t("Test connection"))}<span class="set-note" data-test-result>${at ? t("Tested on {time}", { time: when(at) }) : t("The test sends no project content.")}</span></div></div>`;
 }
 // Asking for a test code does not need a project, read access or a saved assistant.
@@ -207,7 +208,7 @@ const answer = guard(async ({ id, provider, project, projects: open, model, mode
     ${project && !own && html`<p>${t("There is no single project “{name}” that AI apps may read. Choose the right one.", { name: project })}</p>`}
     <label class="field"><span>${t("Project")}</span><select id="assistant-project" required><option value="">${t("Choose a project")}</option>${open.map((each) => html`<option value="${each.id}" ${each.id === own && "selected"}>${each.name} · #${each.id}</option>`)}</select></label>
     <p>${mode === "agent" ? t("Agent, may look up more in the project") : t("Chatbot, sees the excerpts Astwerk selects")} · ${model} · ${user || t("Local board")}</p>
-    ${disclosure(t("Astwerk tests the connection first. After that it sends excerpts of the project to {company} whenever you open it and something has changed. This uses your subscription quota. The assistant only reads and leaves its own margin notes.", { company }), "request-scope")}
+    ${disclosure(t("Astwerk tests the connection first. After that it sends excerpts of the project to {company} whenever you open it and something has changed. This uses your subscription quota. This request only allows reading and margin notes.", { company }), "request-scope")}
     ${active && html`<p>${t("Active now: {current}. Confirming replaces this setting.", { current: `${account} · ${active.model}` })}</p>`}
     <div class="actions"><button value="deny" formnovalidate class="btn">${t("Deny")}</button><button value="go" class="btn primary" aria-describedby="request-scope" ${!open.length && "disabled"}>${t("Confirm")}</button></div>`, false, async (value) => {
     if (value !== "go") return;

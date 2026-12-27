@@ -293,3 +293,17 @@ test("only a custom expiry requires a time, returning to a duration still saves"
   await page.locator("#dialog[open]").waitFor({ state: "detached" });
   await until(async () => (await call("GET", url)).items.some(entry => entry.title === "Check depth" && Math.abs(Date.parse(entry.expires) - Date.now() - 3_600_000) < 60_000));
 });
+
+test("Organize inbox stays reachable on the narrow board even when the inbox is empty", async t => {
+  const { page, open } = await astwerk(t, { phone: true, language: "de" });
+  await open();
+  await page.locator("#top [data-act=areas]").tap();
+  await page.locator("#menu [data-act=td-organize]").tap();
+  const dialog = page.locator("#dialog");
+  await dialog.getByText("Dein Eingang enthält keine offenen Aufgaben.").waitFor();
+  await dialog.locator("[data-organize=automatic]").tap();
+  await dialog.getByText("Deine KI", { exact: true }).waitFor();
+  assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth));
+  await dialog.locator("[data-organize=setup]").tap();
+  await page.locator("[data-section=assistant]").waitFor({ state: "attached" });
+});

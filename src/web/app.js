@@ -2,7 +2,7 @@
 // the open view, and the sheets beside it. It draws them when the state
 // changes and looks after what connected AI apps change meanwhile.
 import { $, $$, ACTIONS, POLL_MS, S, SCOPED, account, allProjects, api, arrive, ask, assistantAvailable, closeMenu, connectionsAvailable, desktop, downloadFile, downloadUrl, fill, go, guard, html, isTopic, item, moves, onRender, onResume, publicView, raw, reload, remember, render, route,
-  scoped, stored, sync, t, toast, togglePin, waiting } from "./core.js";
+  scoped, stored, sync, t, tn, toast, togglePin, waiting } from "./core.js";
 import { archiveProject, everything, here, missing, openItem, part, showInTree, unarchiveProject } from "./parts.js";
 import { placeOnBoard, renderTop, showPlace } from "./shell/header.js";
 import { drawField } from "./shell/field.js";
@@ -82,7 +82,8 @@ onRender((change) => {
 
 // ── The assistant and other writers ─────────────────────────
 
-// The assistant looks at a project when it is opened, never while somebody works in it. The board does not wait for it.
+// The assistant looks for margin notes when a project is opened. Filing
+// has its own explicit permission and runs independently of the open view.
 let followed = null;
 async function followAssistant(project) {
   if (!assistantAvailable || followed === project) return;
@@ -121,9 +122,23 @@ async function poll() {
   polling = new AbortController();
   const { signal } = polling;
   try {
-    const { rev, temporaryRevision, workspaceRevision } = await api("GET", `/api/projects/${id}/rev`, undefined, signal);
+    const { rev, temporaryRevision, workspaceRevision, filing } = await api("GET", `/api/projects/${id}/rev`, undefined, signal);
     if (signal.aborted || busy() || !open()) return;
     if (rev !== S.data.project.rev || temporaryRevision !== S.temporary?.revision) await reload(busy);
+    if (filing && assistantAvailable && open() && !busy()) {
+      const key = scoped(`astwerk:filing:${id}`);
+      if (stored.get(key) !== filing.at && !$("#toast.show")) {
+        stored.set(key, filing.at);
+        const message = filing.failed ? t("Automatic filing paused.")
+          : filing.created ? tn(filing.created, "The assistant added and filed {n} task.", "The assistant added and filed {n} tasks.")
+          : filing.filed ? tn(filing.filed, "The assistant filed {n} task.", "The assistant filed {n} tasks.")
+          : t("The assistant finished checking the inbox.");
+        toast(message, "", { label: t("Review"), run: guard(async () => {
+          await part("todos");
+          if (open()) await ACTIONS["td-organize"]({ dataset: { mode: "automatic" } });
+        }) });
+      }
+    }
     await loadSidebar(workspaceRevision);
   } catch (error) {
     // An app moved the open project to the trash: show what is left. Anything else is asked again.

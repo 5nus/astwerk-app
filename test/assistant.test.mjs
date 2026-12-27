@@ -514,3 +514,43 @@ test("M6/F14: converting a model note to task or note never splits the boundary 
     }
   } finally { copy.close(); }
 });
+
+test("Filing permissions are local to the board and pick up MCP work saved while it was closed", only, async t => {
+  const data = fs.mkdtempSync(path.join(process.env.TMPDIR ?? "/tmp", "astwerk-filing-mcp-"));
+  const first = await assistant(t, { data }), programs = aiPrograms(path.join(data, "app-konfiguration"));
+  const { id, entries: [topic] } = await first.project("Bibliothek", { kind: "topic", title: "Leseabend" });
+  const url = `/assistant/${id}/filing`, pathOf = `/projects/${id}`;
+  await first.allow([id]);
+  const { generation } = await first.ok("GET", url), expected_revision = (await first.ok("GET", pathOf)).project.rev;
+  const grant = { enabled: true, confirmed: true, generation, expected_revision };
+  await first.refused(400, "PUT", url, { ...grant, operations: [] });
+  await first.refused(403, "PUT", url, { ...grant, confirmed: false });
+  await first.refused(409, "PUT", url, { ...grant, expected_revision: expected_revision + 1 });
+  assert.equal((await first.ok("PUT", url, grant)).automatic, true);
+  await first.app.stop();
+  const client = new Client({ name: "test", version: "1" });
+  await client.connect(new StdioClientTransport({ command: process.execPath, args: [path.join(ROOT, "bin/astwerk.mjs"), "mcp", "--data", data],
+    env: { ...process.env, ASTWERK_ENV: "test" }, stderr: "ignore" }));
+  const use = async (name, args) => {
+    const { content, isError } = await client.callTool({ name, arguments: { project: id, ...args } });
+    assert.ok(!isError, content[0].text);
+    return JSON.parse(content[0].text)[0].id;
+  };
+  const quote = "Bitte noch Lesekarten drucken.";
+  try {
+    assert.deepEqual((await client.listTools()).tools.filter(tool => tool.name.includes("filing")).map(tool => tool.name), ["suggest_filing"]);
+    const todo = await use("add_items", { items: [{ kind: "task", title: "Leseabend ankündigen", parent: null }] });
+    const upload = await use("save_files", { parent: null, files: [{ name: "protokoll.txt", text: quote }] });
+    assert.equal(programs.calls("question").length, 0);
+    programs.set({ answers: [{ say: { groups: [{ topic, add: [{ upload, quote, title: "Lesekarten drucken" }] }] } }, { say: { keep: [1] } }] });
+    const next = await assistant(t, { data });
+    try {
+      const result = await until(async () => (await next.ok("GET", url)).last, "queued upload reviewed");
+      assert.deepEqual([result.checked, result.created, result.filed], [1, 1, 1]);
+      const { todos, links } = await next.ok("GET", pathOf);
+      assert.deepEqual(todos.assignments[todo], todos.assignments[result.newTasks[0]]);
+      assert.ok(links.some(link => link.from === upload && link.to === result.newTasks[0] && link.relation === "supports"));
+      assert.equal(programs.calls("question").length, 2);
+    } finally { await next.app.stop(); }
+  } finally { await client.close(); fs.rmSync(data, { recursive: true, force: true }); }
+});

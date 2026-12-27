@@ -1,5 +1,11 @@
 // German texts of the interface: shell. Kept in order by tools/texts.mjs.
 export default {
+  "Automatic filing paused.": "Das automatische Einsortieren pausiert.",
+  "The assistant added and filed {n} task.": "Der Assistent hat {n} Aufgabe angelegt und einsortiert.",
+  "The assistant added and filed {n} tasks.": "Der Assistent hat {n} Aufgaben angelegt und einsortiert.",
+  "The assistant filed {n} task.": "Der Assistent hat {n} Aufgabe einsortiert.",
+  "The assistant filed {n} tasks.": "Der Assistent hat {n} Aufgaben einsortiert.",
+  "The assistant finished checking the inbox.": "Der Assistent hat den Eingang geprüft.",
   "## Context\n\n## Discussion\n\n## Agreements\n\n## Open questions\n": "## Anlass\n\n## Besprochen\n\n## Vereinbart\n\n## Offen\n",
   "## Question\n\n## Options\n\n## Recommendation\n\n## Consequences\n": "## Frage\n\n## Optionen\n\n## Empfehlung\n\n## Folgen\n",
   "## Research question\n\n## Results\n\n## Sources\n\n## Next steps\n": "## Fragestellung\n\n## Ergebnisse\n\n## Quellen\n\n## Nächste Schritte\n",

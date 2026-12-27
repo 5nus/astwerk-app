@@ -1,6 +1,6 @@
 // What can be done with a topic and with the canvas: their menus, by button,
 // right click or a resting finger, and the dialogs behind them.
-import { $, ACTIONS, S, api, ask, besideTopic, deletionBasis, entriesIn, go, guard, html, insertItem, isPinned, isTopic, item, popMenu, publicView, reload, remove, saveAndReload, shiftTopic, subtree, t, tc, tn, toast } from "../core.js";
+import { $, ACTIONS, S, api, ask, assistantAvailable, besideTopic, deletionBasis, entriesIn, go, guard, html, insertItem, isPinned, isTopic, item, popMenu, publicView, reload, remove, saveAndReload, shiftTopic, subtree, t, tc, tn, toast } from "../core.js";
 import { closeEditor, moveItem } from "../parts.js";
 import { arrangeMenu, arranging } from "./arranging.js";
 import { board, showInTree } from "./board.js";
@@ -119,6 +119,7 @@ Object.assign(ACTIONS, {
   areas: (el) => {
     const rooms = board.map.areas.slice(1), of = (name) => rooms.find(({ key }) => key === name), temp = of("temp"), tasks = board.map.tasks.length;
     menu(el, [entry(t("Mind map"), "tree", "map-home"), rooms.length > 0 && entry(tc("feature", "Workspaces"), "compass", "landscape"), "-", entry(tasks ? t("Tasks · {n}", { n: tasks }) : t("Create first task"), "task", "find-todos"),
+      !of("todo") && assistantAvailable && !S.data.project.archived && entry(t("Organize inbox"), "sort", "td-organize"),
       rooms.filter(({ key }) => key !== "todo" && key !== "temp").map(({ key, label, sign, list }) => entry(`${label} · ${list.length}`, sign, "area", { section: key })),
       temp && entry(temp.list.length ? t("Temporary · {n}", { n: temp.list.length }) : t("Temporary"), "clock", "zone", { key: "temp" }), entry(t("Scratchpad"), "note", "scratchpad"), inkEntries(), entry(t("Add or hide areas …"), "plus", "areas-manage"), "-",
       entry(t("Whole whiteboard"), "fit", "board-all"), !publicView && entry(t("Arrange areas"), "dashboard", "arrange")]);

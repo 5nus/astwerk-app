@@ -123,6 +123,6 @@ export function changeTodos(db, project, op, actor) {
   const { folders, assignments } = todosOf(db, project);
   const summary = CHANGE[op.op](db, project, { folders, assignments, byId: new Map(folders.map((folder) => [folder.id, folder])) }, op);
   db.run("UPDATE projects SET todos = ? WHERE id = ?", JSON.stringify({ folders, assignments }), project);
-  db.touch(project, actor, summary);
+  db.touch(project, actor, summary, null, op.op === "file_task" ? { filed: op.id } : {});
   return op.op === "file_task" ? { id: op.id, folders: op.folders } : { folder: op.folder };
 }

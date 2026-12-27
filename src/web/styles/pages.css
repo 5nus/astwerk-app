@@ -183,8 +183,12 @@
   button:focus-visible { border-radius: 7px; outline-offset: -2px; }
 }
 .td-toolbar { flex: none; display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted);
-  .dash & { padding: 7px 6px 0; &:not(:has(.td-path > span:nth-of-type(2))) { display: none; } }
+  .dash & { padding: 7px 6px 0; &:not(:has(.td-path > span:nth-of-type(2), .td-organize)) { display: none; } }
   button { flex: none; display: grid; place-items: center; border-radius: 7px; color: var(--muted); &:enabled:hover { background: var(--hover); } }
+  .td-organize { display: inline-flex; gap: 6px; min-height: 32px; padding: 0 9px; color: var(--accent-text); font-weight: 570;
+    @container todos (max-width: 520px) { .board-todos & span { display: none; } }
+    @container todos (max-width: 370px) { span { display: none; } }
+  }
   [hidden] { display: none; }
 }
 .td-arrows { display: flex; align-items: center; padding-right: 8px; border-right: 1px solid var(--td-line);

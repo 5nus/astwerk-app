@@ -386,3 +386,36 @@ dialog:has(.quick-look) { width: min(1080px, 94vw); overflow: hidden; .dlg { dis
 #scratch-body { min-height: min(250px, 42dvh); }
 .dlg #scratch-status { color: var(--muted); &.error { color: var(--danger); } }
 :is(#scratch-previous, #tp-now) pre { max-height: 120px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* One-time inbox preview and the separate project permission. */
+#dialog:has(.filing-modes) {
+  .dlg { gap: 14px; }
+  .hint, .filing-controls, .filing-permission, .filing-result { font-size: 13px; line-height: 1.55; }
+  .filing-modes { display: flex; gap: 4px; flex-wrap: wrap; border-bottom: 1px solid var(--line); }
+  .filing-modes button { display: inline-flex; gap: 7px; align-items: center; padding: 8px 10px 10px; margin-bottom: -1px; border-bottom: 2px solid transparent; font-size: 14px; font-weight: 560; color: var(--muted);
+    &:hover { color: var(--text); }
+    &[aria-pressed=true] { border-color: var(--accent); color: var(--accent-text); }
+    small { padding: 1px 6px; border-radius: 9px; font-size: 11px; background: var(--sunken); }
+    .on { background: var(--accent-soft); color: var(--accent-text); }
+  }
+  .filing-list { margin: -5px 0 0; padding: 0; list-style: none; max-height: min(41vh, 435px); overflow: auto; overscroll-behavior: contain; border-block: 1px solid var(--line);
+    li + li { border-top: 1px solid var(--line); }
+    label { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr); align-items: center; gap: 5px 12px; padding: 11px 8px; border-radius: 10px; font-size: 14px;
+      &:has(input:enabled) { cursor: pointer; &:hover { background: var(--hover); } }
+      &:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: -2px; }
+      > span { display: grid; gap: 5px; font-size: 13px; color: var(--accent-text); }
+    }
+    small { display: inline-block; padding: 1px 6px; border-radius: 7px; font-size: 11px; background: var(--accent-soft); }
+    .filing-unmatched { color: var(--muted); }
+  }
+  .filing-empty { padding-block: 25px; text-align: center; }
+  .filing-controls, .filing-result > div { display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+  .filing-assist { color: var(--soft); p { flex: 1 1 235px; } }
+  .filing-result { display: grid; gap: 5px; padding: 10px 14px; border-radius: 14px; background: var(--accent-soft); color: var(--accent-text); }
+  .filing-permission { gap: 12px; color: var(--soft); strong { color: var(--text); font-size: 16px; } small { font-size: 13px; } }
+  .btn { height: auto; min-height: 34px; padding-block: 7px; white-space: normal; }
+  @media (max-width: 580px) {
+    .filing-list label { grid-template-columns: auto minmax(0, 1fr); padding-inline: 5px; > span { grid-column: 2; } }
+    .filing-modes button { font-size: 13px; padding-inline: 5px; }
+  }
+}

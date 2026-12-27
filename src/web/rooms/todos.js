@@ -6,6 +6,7 @@ import { branches } from "../../shared/tree.mjs";
 import { openItem } from "../parts.js";
 import { INBOX, enter, filing, limit, menuOf, offer, spot } from "./folders.js";
 import { roomMark } from "./rooms.js";
+import { organizeButton } from "./organize.js";
 export { createTask, taskChoices } from "./folders.js";
 
 const allTasks = () => S.data.items.filter(({ kind }) => kind === "task");
@@ -307,6 +308,7 @@ export function bindTodos(root, state = null) {
         <span><button data-go="">${t("Folders")}</button></span>${tail.map(({ id, name }) => html`<span>${icon("chevron", 13)}<button data-go="${id}" title="${name}">${name}</button></span>`)}</nav>
       ${words.length ? html`<button class="td-clear" data-clear-search>${t("All folders ×")}</button>` : topic !== null ? html`<button class="td-clear" data-all-tasks>${t("All tasks ×")}</button>`
         : family && html`<button class="td-unfilter" title="${t("Remove topic filter")}" data-family="">${family.title} ×</button>`}
+      ${organizeButton()}
       ${state && html`<div class="td-filter" role="group" aria-label="${t("Task status")}">${choices.map(([id, label]) => html`<button data-status="${id}" aria-pressed="${status() === id}">${label}</button>`)}
         <select aria-label="${t("Task status")}">${choices.map(([id, label]) => html`<option value="${id}" ${status() === id && "selected"}>${label}</option>`)}</select></div>`}</div>
       <div class="td-track" data-scroll-track>${words.length ? found() : topic !== null ? ofTopic(topic) : [inFolder(null, chain[0], topics), ...tail.map((folder, i) => inFolder(folder, tail[i + 1], topics))]}</div>`);
