@@ -65,11 +65,19 @@ Astwerk uses the network for this:
 
 What a connected AI app reads goes to the provider of that app.
 
+## Find links and tasks
+
+On the dashboard, **Links** lists web addresses from sources and entry text, including entries inside closed folders. Choose a main topic to narrow the list. Select the title to read the entry or the address to open the website.
+
+The to-do inbox groups tasks by topic and subtopic on both the dashboard and the board. A task in two topics can be checked off in either one. Filing it in a to-do folder of your own takes it out of the inbox and keeps its topics.
+
 ## Connect your AI
 
 **Your AI** in the sidebar sets up Claude Desktop, ChatGPT Desktop, Claude Code, Codex, Gemini CLI, Cursor, VS Code, Devin Desktop (formerly Windsurf) and LM Studio. Other apps that speak the [Model Context Protocol](https://modelcontextprotocol.io/) can be set up by hand. The app starts Astwerk as a program on your computer and talks to it directly.
 
 A new connection may only read, and it sees no project until you choose some. You can change its rights or withdraw them at any time.
+
+Use ChatGPT Desktop in a local chat on this computer. If you also connected Codex, ChatGPT uses its permissions. **Your AI** shows which projects are available. On Linux, if ChatGPT still has an older copy of the plugin after an update, choose **Refresh plugin** in Astwerk or open **Plugins → Personal** in ChatGPT Desktop. Then start a new local chat.
 
 ChatGPT and Claude in the browser cannot reach your projects. Astwerk helps you copy texts into such a chat and save the reply. `src/relay` contains a service that could connect ChatGPT in the browser. There is no public instance of it, and the app is not set up to use one.
 

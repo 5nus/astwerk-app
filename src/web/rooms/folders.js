@@ -13,11 +13,12 @@ let own = null;
 /**
  * Where the person is in the list, the same on the board and on the dashboard: `folder`, the open one, null for the
  * first column alone; `task`, the one chosen last; `off`, the topic for which they asked for all tasks; `left` and
- * `tops`, how far the columns are scrolled, `left` null for their end; `fresh`, a new task has not been shown yet.
+ * `tops`, how far the columns are scrolled, `left` null for their end; `expanded`, the topic groups opened or closed
+ * in the inbox; `fresh`, a new task has not been shown yet.
  */
 export function spot() {
   const { project: { id }, todos: { folders } } = S.data, key = scoped(`astwerk:todo-folder:${id}`);
-  if (own?.id !== id) own = { id, key, folder: stored.get(key) || null, task: null, off: null, left: null, tops: new Map(), visited: false, fresh: false };
+  if (own?.id !== id) own = { id, key, folder: stored.get(key) || null, task: null, off: null, left: null, tops: new Map(), expanded: new Map(), visited: false, fresh: false };
   if (own.folder !== INBOX && !folders.some((folder) => folder.id === own.folder)) own.folder = null;
   return own;
 }
@@ -40,7 +41,7 @@ export function filing() {
     return path.reverse();
   };
   const named = id => pathLabel(id, key => all.get(key), folder => folder.name).join(" › ");
-  return { all, way, children, below: id => children.get(id) ?? [], named, of: (task) => assignments[task] ?? [INBOX] };
+  return { all, way, children, below: id => children.get(id) ?? [], named, of: (task) => assignments[task]?.length ? assignments[task] : [INBOX] };
 }
 
 // ── Asking and saving ───────────────────────────────────────

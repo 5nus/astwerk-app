@@ -1,7 +1,7 @@
 // German texts of the interface: core. Kept in order by tools/texts.mjs.
 export default {
   "The previous save was not confirmed. Check the board first to avoid duplicates. Create a separate entry anyway?": "Die Bestätigung für den letzten Speichervorgang fehlt. Prüfe zuerst das Board, um Duplikate zu vermeiden. Trotzdem einen weiteren Eintrag anlegen?",
-  "ChatGPT Desktop opens on the Astwerk plugin. Connect it there and start a new chat. If it is already connected there or another page opens, go to Plugins → Personal first.": "ChatGPT Desktop öffnet das Astwerk-Plugin. Verbinde es dort und starte einen neuen Chat. Ist es dort schon verbunden oder öffnet sich eine andere Seite, gehe zuerst zu Plugins → Persönlich (Personal).",
+  "Connect Astwerk in ChatGPT Desktop. If it is already connected or another page opens, open Plugins → Personal first. Start a new local chat on this computer.": "Verbinde Astwerk in ChatGPT Desktop. Ist es schon verbunden oder öffnet sich eine andere Seite, gehe zuerst zu Plugins → Persönlich (Personal). Starte auf diesem Rechner einen neuen lokalen Chat.",
   "Check the previous save before trying again.": "Bitte zuerst prüfen, ob der letzte Speichervorgang erfolgreich war.",
   "Invalid JSON file.": "Ungültige JSON-Datei.",
   "Save the file as UTF-8 without null characters.": "Bitte die Datei als UTF-8 ohne Nullzeichen speichern.",
@@ -27,7 +27,9 @@ export default {
   "From {name} in project “{project}”:": "Aus {name} im Projekt „{project}“:",
   "From {name}:": "Aus {name}:",
   "Image": "Bild",
-  "In ChatGPT Desktop, go to Plugins → Personal, connect Astwerk and start a new chat.": "Gehe in ChatGPT Desktop zu Plugins → Persönlich (Personal), verbinde Astwerk und starte einen neuen Chat.",
+  "In ChatGPT Desktop, go to Plugins → Personal, connect Astwerk and start a new local chat on this computer.": "Gehe in ChatGPT Desktop zu Plugins → Persönlich (Personal), verbinde Astwerk und starte auf diesem Rechner einen neuen lokalen Chat.",
+  "In ChatGPT Desktop, open Plugins → Personal to reload the plugin list. Then start a new local chat on this computer.": "Öffne in ChatGPT Desktop Plugins → Persönlich (Personal), um die Plugin-Liste neu zu laden. Starte dann auf diesem Rechner einen neuen lokalen Chat.",
+  "The local plugin is up to date. Check that Astwerk is enabled in ChatGPT Desktop and start a new local chat on this computer.": "Das lokale Plugin ist aktuell. Prüfe, ob Astwerk in ChatGPT Desktop aktiviert ist, und starte auf diesem Rechner einen neuen lokalen Chat.",
   "In Claude Desktop, select “Install” and confirm. If Claude asks you to sign in, do that first.": "Wähle in Claude Desktop „Installieren“ und bestätige. Verlangt Claude eine Anmeldung, melde dich zuerst dort an.",
   "Links": "Verknüpfungen",
   "Loading text…": "Text wird geladen …",

@@ -276,6 +276,10 @@ const pluginSettings = ({ command, args, env }) => ({ mcpServers: { [NAME]: { co
 /** ChatGPT starts its own copy and keeps it as long as the version stays the same (26.1218). So every setup gets a new version. Its first part tells which program and data folder it stands for. */
 const pluginMark = (settings) => createHash("sha256").update(JSON.stringify(settings)).digest("hex").slice(0, 8);
 const pluginVersion = (settings) => `${VERSION}+${pluginMark(settings)}.${randomUUID().slice(0, 8)}`;
+function markedVersion(version, settings) {
+  const found = /^([^+]+)\+([\da-f]{8})\.[\da-f]{8}$/.exec(version);
+  return found && isVersion(found[1]) && found[2] === pluginMark(settings);
+}
 /** The arguments of any Astwerk, wherever its program and its data lie (desktop/main.mjs, bin/astwerk.mjs, app.mjs). Without FUSE, and for ChatGPT, a short shell script unpacks the AppImage first. */
 const STARTED = /^(?:-c\nset -eu\n[\s\S]+\nastwerk-mcp\n[\\/][^\n]*\n|[^\n]*\/start\.sh\n\/[^\n]*\n|(?:--disable-warning=ExperimentalWarning\n)?[^\n]*[\\/](?:start|astwerk)\.mjs\n(?:--no-sandbox\n)?)mcp\n--data\n(?:[A-Za-z]:)?[\\/][^\n]*\n--app\n[a-z-]+$/;
 /** Exactly what an Astwerk writes, though perhaps another installation or for another data folder. That entry may be pointed here. */
@@ -305,14 +309,86 @@ function pluginFiles(app, { command, args, env }) {
   if (elsewhere && !byAstwerk(app, saved)) throw Object.assign(unsupported(config), { elsewhere });
   // ChatGPT only finds this Astwerk if nothing is missing and the version stands for it. Versions of earlier Astwerks carry no mark.
   const mark = /\+([\da-f]+)/.exec(version)?.[1], complete = own.length === 1 && !!before?.length && !!saved && !elsewhere && (!mark || mark === pluginMark(expected));
-  return { manifest, config, before, settings, expected, elsewhere, complete, market, previous, entry, others: plugins.filter(p => p.name !== NAME) };
+  return { manifest, config, before, settings, expected, elsewhere, complete, market, previous, entry, version, others: plugins.filter(p => p.name !== NAME) };
+}
+/** ChatGPT runs its installed copy, even after the AppImage launcher has
+ * been repaired. Inspect only Astwerk's own version in the personal list.
+ * A cache in an unknown format is no evidence about the connection. */
+function pluginCopy(app, context, files) {
+  if (!context.start.unpacked || !files.complete || files.market.name !== "personal" || !markedVersion(files.version, files.expected)) return;
+  try {
+    let cache = path.dirname(app.plugin);
+    for (const part of ["cache", "personal", NAME]) {
+      cache = path.join(cache, part);
+      if (!fs.lstatSync(cache, { throwIfNoEntry: false })?.isDirectory()) return;
+    }
+    const [version, other] = fs.readdirSync(cache);
+    const earlier = pluginSettings(startOf(context, app, true));
+    if (other || !(markedVersion(version, files.expected) || markedVersion(version, earlier))) return;
+    const folder = path.join(cache, version), config = path.join(folder, ".mcp.json"), manifest = path.join(folder, ".codex-plugin", "plugin.json");
+    for (const file of [config, manifest]) refuseLinks(app.root, file);
+    if (!isDeepStrictEqual(readJson(manifest), pluginManifest(version))) return;
+    const installed = readJson(config);
+    if (!markedVersion(version, installed)) return;
+    if (isDeepStrictEqual(installed, files.expected)) return { state: "current", version, folder };
+    if (isDeepStrictEqual(installed, earlier)) return { state: "stale", version, folder };
+  } catch { /* A missing or unreadable copy belongs to ChatGPT. */ }
+}
+/** The Linux desktop package includes its own Codex. A test home must
+ * never invoke the installed desktop program. */
+function pluginCli(options = {}) {
+  const bundled = "/usr/lib/chatgpt/resources/codex";
+  if (!options.home && process.platform === "linux" && fs.existsSync(bundled)) return bundled;
+  const cli = findCli("codex", options);
+  return cli && path.isAbsolute(cli) && !cli.endsWith(".cmd") ? cli : null;
 }
 /** Whether the plugin starts something else than this Astwerk, whether a part of it is gone or does not fit, and why it could not be set up. The page says so at once and offers no button that must fail. */
-function pluginState(app, start) {
+function pluginState(app, context, grant) {
   try {
-    const { elsewhere, complete } = pluginFiles(app, start);
-    return { elsewhere, missing: !complete, problem: null };
+    const files = pluginFiles(app, startOf(context, app)), copy = grant && pluginCopy(app, context, files);
+    return { elsewhere: files.elsewhere, missing: !files.complete || copy?.state === "stale", copy: copy?.state, problem: null };
   } catch (error) { return { elsewhere: !!error.elsewhere, missing: false, problem: error instanceof UserError ? error.message : unreadable(app) }; }
+}
+
+/** Only on request, and only for an already active local installation of
+ * the old launcher. ChatGPT replaces the copy itself. No grant is issued. */
+async function refreshPlugin(db, context, app) {
+  const { options = {} } = context, cli = pluginCli(options), codex = appOf("codex", options);
+  const check = (state = "stale") => {
+    if (app.id !== "chatgpt" || !cli || !context.chatgpt?.available()) throw conflict();
+    const grant = grants(db).find(each => each.app === app.id);
+    if (!grant) throw conflict();
+    const files = pluginFiles(app, startOf(context, app)), copy = pluginCopy(app, context, files);
+    if (copy?.state !== state || (state === "current" && copy.version !== files.version)) throw conflict();
+    refuseLinks(app.root, codex.file);
+    const before = configuration(codex.file);
+    if (!before || entryOf(codex, before)) throw conflict();
+    for (const dir of [app.plugin, copy.folder]) {
+      if (!isDeepStrictEqual(fs.readdirSync(dir).sort(), [".codex-plugin", ".mcp.json"]) ||
+          !isDeepStrictEqual(fs.readdirSync(path.join(dir, ".codex-plugin")), ["plugin.json"])) throw conflict();
+    }
+    return { generation: db.generation(), grant: grant.revision, before, installed: copy.version, version: files.version, manifest: files.before, settings: files.settings, market: files.previous };
+  };
+  try {
+    const snapshot = check(), env = { ...(options.home ? { PATH: process.env.PATH } : process.env), HOME: app.root, CODEX_HOME: path.dirname(codex.file) };
+    const call = async (...args) => parseSettings((await run(cli, ["plugin", ...args, "--json"], { env, cwd: app.root, timeout: 15_000 })).stdout);
+    const { installed } = await call("list", "--marketplace", "personal");
+    const [plugin, other] = installed.filter(each => each.pluginId === "astwerk@personal");
+    if (other || plugin?.installed !== true || plugin.enabled !== true || plugin.version !== snapshot.installed ||
+        plugin.source?.source !== "local" || plugin.source.path !== app.plugin || !isDeepStrictEqual(snapshot, check())) throw conflict();
+    // The CLI owns its settings. Keep the originals and never restore them
+    // over a concurrent edit. Only the version of the installed copy may change.
+    backup(codex.file, snapshot.before);
+    backup(app.file, snapshot.market);
+    if (!isDeepStrictEqual(snapshot, check())) throw conflict();
+    const result = await call("add", "astwerk@personal");
+    if (result.pluginId !== plugin.pluginId || result.version !== snapshot.version ||
+        !isDeepStrictEqual(check("current"), { ...snapshot, installed: snapshot.version })) throw conflict();
+    return { app: app.id, refreshed: true };
+  } catch {
+    // Neither program arguments nor errors from Codex belong on the page.
+    throw new UserError("Öffne in ChatGPT Desktop Plugins → Persönlich, prüfe die Verbindung mit Astwerk und starte einen neuen lokalen Chat.", 409);
+  }
 }
 
 /** The plugin is copied by ChatGPT, so it names the program by its full path. `renew` is called before anything changes, if ChatGPT cannot have the copy it needs. */
@@ -456,23 +532,26 @@ function installedState(db, context, app, entry, grant, plugin) {
   return app.kind && !grant.started ? "wartet" : "verbunden";
 }
 /** Every app with its state. An extension or plugin counts as connected once the app has started it. */
-function appStatus(db, context) {
+function appStatus(db, context, preparing) {
   const { options } = context, problems = new Map(), allowed = new Map(grants(db, problems).map((grant) => [grant.app, grant]));
   const list = appsOf(options).map((app) => {
     const cli = app.cli ? findCli(app.cli, options) : null, grant = allowed.get(app.id), { entry, problem: configProblem } = lookUp(app);
-    const plugin = app.kind === "plugin" ? pluginState(app, startOf(context, app)) : null;
+    const plugin = app.kind === "plugin" ? pluginState(app, context, grant) : null;
     const problem = problems.get(app.id) ?? problems.get("*") ?? configProblem ?? (grant ? null : plugin?.problem ?? null);
     // The folder of Codex also comes with ChatGPT Desktop, which gets the plugin. On its own it is no Codex that could be connected.
     const chatgpt = !!context.chatgpt?.available(), installed = app.kind === "plugin" ? chatgpt : !!cli || (app.format === "claude-code" ? fs.existsSync(app.file) : !(app.id === "codex" && chatgpt) && present(app));
     const known = problem ? "unlesbar" : installedState(db, context, app, entry, grant, plugin);
     const moved = known === "anderer-stand" && grant ? movedFrom(app.kind === "extension" && (grant.extension ?? !entry) ? bundledEntry(db) : entry, entryStart(context, app)) : null, state = moved ? "verschoben" : known;
     return { id: app.id, name: app.name, vendor: app.vendor, kind: app.kind ?? "entry", file: app.file, installed,
+      ...(preparing && app.confined && grant && entry && matches(entry, startOf(context, app, true)) && { preparing: true }),
+      ...(plugin?.copy && { pluginCopy: plugin.copy }),
       ...(app.kind === "extension" && state === "wartet" && (grant?.extension ?? !entry) && { extensionFile: extensionPath(db) }),
       state, problem, ...(moved && { movedFrom: moved }), ...(problems.has(app.id) && { invalidGrant: true }), entry: !!entry, restart: !!app.restart, folders: entry?.folders ?? 0, match: app.clients.map(({ source, flags }) => [source, flags]), canWrite: app.cli ? !!cli : true };
   });
   // ChatGPT also reads the settings of Codex. An Astwerk there goes before its own plugin of that name (26.1218), even one that nobody here can make out. So it works as Codex does, with the same rights.
   const chatgpt = list.find(({ id }) => id === "chatgpt"), codex = list.find(({ id }) => id === "codex"), { entry, problem } = lookUp(appOf("codex", options));
   if (chatgpt.installed && (entry || problem)) Object.assign(chatgpt, { through: codex.id, state: codex.state, problem: codex.problem });
+  else if (chatgpt.installed && chatgpt.pluginCopy === "stale") chatgpt.canRefresh = !!pluginCli(options);
   return list;
 }
 
@@ -651,6 +730,7 @@ function probe({ command, args, env }, timeout = 20_000) {
  */
 export function connector(db, context) {
   const { browser } = context;
+  let preparing, refreshing = false;
   const describe = (grant) => {
     if (grant.app === WEB) return { ...grant, name: "ChatGPT Web", vendor: "OpenAI" };
     const { name = grant.app, vendor } = appsOf(context.options).find(({ id }) => id === grant.app) ?? {};
@@ -658,12 +738,20 @@ export function connector(db, context) {
   };
   const state = () => ({
     generation: db.generation(), publicUrl: null, ...browser?.state(), webSeen: null, requests: [], web: [], sandbox: context.sandbox ?? null,
-    apps: appStatus(db, context), grants: grants(db).map(describe),
+    apps: appStatus(db, context, !!preparing), grants: grants(db).map(describe),
     clients: db.all("SELECT name, first_seen AS firstSeen, last_seen AS lastSeen, calls FROM clients ORDER BY last_seen DESC"),
     start: passing(context.start, context.options?.platform) ? null : { command: context.start.command, args: context.start.args, env: context.start.env ?? {} },
   });
   return {
-    state, pair: browser?.pair, connect: (request) => connectApp(db, context, request), test: (id) => testApp(db, context, id), keepUp: () => keepUp(db, context),
+    state, pair: browser?.pair, test: (id) => testApp(db, context, id),
+    keepUp: () => preparing ??= keepUp(db, context).finally(() => { preparing = null; }),
+    async connect(request) {
+      if (request.way !== "refresh") return connectApp(db, context, request);
+      if (request.access !== undefined || request.app !== "chatgpt" || preparing || refreshing) throw conflict();
+      refreshing = true;
+      try { return await refreshPlugin(db, context, appOf("chatgpt", context.options)); }
+      finally { refreshing = false; }
+    },
     async disconnect(id, expected) {
       checkRemoval(db, id, expected, id === WEB ? browser?.state().browser.pendingRevision : undefined);
       if (id === WEB && browser) await browser.disconnect();

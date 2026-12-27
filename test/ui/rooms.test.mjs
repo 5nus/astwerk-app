@@ -3,6 +3,49 @@ import test from "node:test";
 import { png } from "../files.mjs";
 import { astwerk, until } from "./page.mjs";
 
+test("dashboard links show saved addresses and links in text even below closed folders", async t => {
+  const { page, open, call, project, context } = await astwerk(t, { language: "de" });
+  const add = (kind, title, fields = {}) => call("POST", `/api/projects/${project}/items`, { kind, title, parent: null, ...fields });
+  const trees = await add("topic", "Bäume"), fruit = await add("topic", "Obst", { parent: trees.id });
+  const url = "https://trees.example.org/tree?id=3&lang=de", site = await add("source", "Birne & Apfel", { parent: fruit.id, url, body: `[Noch einmal](${url})` });
+  const note = await add("note", "Ernte", { url: "https://example.org/plan", body: [
+    "[Kalender](https://calendar.example.org/pick)", "www.example.org/seasons", "`https://in-code.example.org`",
+    "```", "https://in-fence.example.org", "```", "[Keine Website](javascript:alert(1))", "<mailto:team@example.org>",
+  ].join("\n") });
+  await add("source", "Ohne Webadresse");
+  const visits = [];
+  await context.route(/^https:\/\/(?:[a-z-]+\.)?example\.org\//, route => {
+    visits.push([route.request().url(), route.request().headers().referer]);
+    return route.fulfill({ contentType: "text/plain", body: "Destination" });
+  });
+  await open("dashboard");
+  const tab = page.getByRole("tab", { name: "Links" });
+  await tab.click();
+  const addresses = page.locator(".outline a"), destinations = () => addresses.evaluateAll(rows => rows.map(a => a.getAttribute("href")).sort());
+  assert.deepEqual(await destinations(), [url, "https://calendar.example.org/pick", "https://www.example.org/seasons", "https://example.org/plan"].sort());
+  assert.ok(await addresses.evaluateAll(rows => rows.every(a => a.target === "_blank" && a.relList.contains("noopener") && a.textContent.includes(a.hostname))));
+  assert.equal(await page.getByText("Ohne Webadresse", { exact: true }).count(), 0);
+  await page.selectOption("#dash-scope", String(trees.id));
+  assert.deepEqual(await destinations(), [url]);
+  assert.deepEqual(visits, [], "listing an address does not load it");
+  const [outside] = await Promise.all([context.waitForEvent("page"), addresses.click()]);
+  await outside.waitForLoadState();
+  assert.deepEqual(visits, [[url, undefined]]);
+  await outside.close();
+  await page.locator(`.outline [data-act="open"][data-id="${site.id}"]`).click();
+  assert.equal(await page.locator("#ed-url").inputValue(), url);
+  await page.keyboard.press("Escape");
+  await page.selectOption("#dash-scope", "");
+  await call("PATCH", `/api/items/${note.id}`, { body: "", url: null, previous: { url: note.url, body: note.body } });
+  await page.evaluate(async () => (await import("/core.js")).reload());
+  assert.deepEqual(await destinations(), [url]);
+  await page.reload();
+  await page.locator(".outline a").waitFor();
+  assert.equal(await tab.getAttribute("aria-selected"), "true");
+  await page.getByRole("tab", { name: "Quellen" }).click();
+  await page.locator(".outline .ol-name", { hasText: "Ohne Webadresse" }).waitFor();
+});
+
 test("the active dashboard row follows the editor through switches, external edits and Escape", async t => {
   const { page, open, call, project } = await astwerk(t);
   const add = title => call("POST", `/api/projects/${project}/items`, { title, kind: "note", parent: null });
@@ -53,6 +96,85 @@ test("offscreen dashboard entries stay reachable by keyboard and keep their scro
   await page.keyboard.press("Escape");
   await page.locator("#editor").waitFor({ state: "hidden" });
   assert.ok(await last.evaluate(button => button === document.activeElement && button.getBoundingClientRect().bottom <= innerHeight));
+});
+
+test("the inbox unfolds topics and subtopics without moving tasks or double counting shared ones", async t => {
+  const { page, open, call, project } = await astwerk(t, { language: "de" });
+  const add = (kind, title, parent = null) => call("POST", `/api/projects/${project}/items`, { kind, title, parent });
+  const trees = await add("topic", "Obst"), fruit = await add("topic", "Kirschen", trees.id), apples = await add("topic", "Äpfel", trees.id);
+  const prune = await add("task", "Schneiden", fruit.id), spray = await add("task", "Spritzen"), misc = await add("task", "Werkzeug putzen");
+  const rev = async () => (await call("GET", `/api/projects/${project}/rev`)).rev;
+  await call("PUT", `/api/projects/${project}/todos`, { expected_revision: await rev(), operations: [
+    { op: "assign_task", id: spray.id, topics: [apples.id, fruit.id], add_only: true },
+  ] });
+  const before = await rev();
+  await open("dashboard");
+  const folder = id => page.locator(`.td-browser [data-group="${id}"]`), rows = id => page.locator(`.td-browser [data-task="${id}"]`);
+  assert.deepEqual(await page.locator(".td-browser [data-group] span").allTextContents(), ["Obst", "Kirschen", "Äpfel", "Ohne Thema"]);
+  assert.equal(await folder(trees.id).locator("small").textContent(), "0/2");
+  assert.equal(await rows(spray.id).count(), 2);
+  await folder(fruit.id).press("ArrowLeft");
+  assert.equal(await rows(prune.id).count(), 0);
+  assert.equal(await rows(spray.id).count(), 1);
+  await folder(fruit.id).press("ArrowLeft");
+  assert.ok(await folder(trees.id).evaluate(el => el === document.activeElement));
+  await page.keyboard.press("ArrowLeft");
+  assert.equal(await rows(spray.id).count(), 0);
+  assert.equal(await rows(misc.id).count(), 1);
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ArrowRight");
+  assert.ok(await folder(fruit.id).evaluate(el => el === document.activeElement));
+  await page.keyboard.press("ArrowRight");
+  assert.equal(await rows(prune.id).count(), 1);
+  assert.equal(await rev(), before);
+  await rows(spray.id).first().locator(".todo-check").click();
+  await until(async () => await folder(trees.id).locator("small").textContent() === "1/2");
+  assert.equal(await rows(spray.id).locator('[aria-checked="true"]').count(), 2);
+  assert.deepEqual((await call("GET", `/api/projects/${project}`)).todos, { folders: [], assignments: {} });
+
+  await open();
+  await page.locator("#top [data-act=areas]").click();
+  await page.locator("#menu [data-act=find-todos]").click();
+  await folder(trees.id).click();
+  const search = page.locator(".td-search input");
+  await search.fill("Kirschen");
+  assert.equal(await rows(spray.id).count(), 1);
+  await rows(prune.id).locator("[data-locate]").click();
+  assert.equal(await folder(trees.id).getAttribute("aria-expanded"), "true");
+  assert.ok(await rows(prune.id).isVisible());
+  assert.ok((await rows(prune.id).boundingBox()).x > (await folder(fruit.id).boundingBox()).x);
+  await page.locator('.td-filter [data-status="done"]').click();
+  assert.equal(await folder(trees.id).locator("small").textContent(), "1/1");
+  assert.equal(await rows(misc.id).count(), 0);
+});
+
+test("the inbox on a phone groups only tasks outside the user's own folders", async t => {
+  const { page, open, call, project } = await astwerk(t, { phone: true });
+  const base = `/api/projects/${project}`;
+  const { id: top } = await call("POST", base + "/items", { kind: "topic", title: "Garden", parent: null });
+  const { id: child } = await call("POST", base + "/items", { kind: "topic", title: "Greenhouse ".repeat(20), parent: top });
+  const { id: buy } = await call("POST", base + "/items", { kind: "task", title: "Buy tomatoes", parent: child });
+  const { id: plant } = await call("POST", base + "/items", { kind: "task", title: "Plant out", parent: child });
+  const { rev } = await call("GET", base + "/rev");
+  await call("PUT", base + "/todos", { expected_revision: rev, operations: [
+    { op: "create_folder", folder: "errands", name: "Errands", container: null },
+    { op: "create_folder", folder: "shop", name: "Shop", container: "errands" },
+    { op: "file_task", id: buy, folders: ["shop"] },
+  ] });
+  await open("dashboard");
+  const folder = name => page.locator(`[data-folder="${name}"] .td-main`);
+  await folder("@inbox").tap();
+  const sub = page.locator(`.td-browser [data-group="${child}"]`);
+  assert.equal(await sub.locator("small").textContent(), "0/1");
+  assert.equal(await page.locator(`[data-task="${buy}"]`).count(), 0);
+  assert.ok(await page.locator(".td-row").evaluateAll(rows => rows.every(el => el.scrollWidth <= el.clientWidth + 1)));
+  await sub.tap();
+  assert.equal(await page.locator(`[data-task="${plant}"]`).count(), 0);
+  await page.locator('.td-path [data-go=""]').tap();
+  await folder("errands").tap();
+  await folder("shop").tap();
+  assert.equal(await page.locator(".td-browser [data-group]").count(), 0);
+  assert.equal(await page.locator(".td-browser .todo-title").textContent(), "Buy tomatoes");
 });
 
 test("the stroke of a completed task survives a slow save and clears when reopened", async t => {

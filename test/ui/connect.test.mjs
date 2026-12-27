@@ -234,8 +234,40 @@ test("ChatGPT, and an app that is not there yet", async (t) => {
   assert.ok(!fs.existsSync(path.join(home, ".codex/plugins/astwerk")), "nothing stays behind");
 });
 
+test("ChatGPT can refresh an installed AppImage plugin without another permission or a premature success", async t => {
+  const { page, call, card, project, show, label } = await connections(t, { apps: [".codex"], language: "de" });
+  await call("POST", "/api/connect/app", { app: "chatgpt", access: { write: false, projects: [project] } });
+  const asked = [];
+  let preparing = true;
+  await page.route("**/api/connect", async route => {
+    const response = await route.fetch(), state = await response.json();
+    Object.assign(state.apps.find(each => each.id === "chatgpt"), preparing ? { installed: true, preparing: true, state: "anderer-stand" }
+      : { installed: true, pluginCopy: asked.length ? "current" : "stale", canRefresh: !asked.length });
+    await route.fulfill({ response, json: state });
+  });
+  await page.route("**/api/connect/app", async route => {
+    asked.push(route.request().postDataJSON());
+    await route.fulfill({ json: { app: "chatgpt", refreshed: true } });
+  });
+  await show();
+  const panel = card("chatgpt");
+  assert.match(await label("chatgpt"), /wird vorbereitet/);
+  assert.equal(await panel.locator("button").count(), 0);
+  preparing = false;
+  await panel.getByText(/ältere Kopie/).waitFor();
+  assert.match(await label("chatgpt"), /ältere Kopie/);
+  assert.match(await panel.innerText(), /Plugins → Persönlich/);
+  await panel.getByRole("button", { name: "Plugin aktualisieren" }).click();
+  await panel.getByText(/Das lokale Plugin ist aktuell/).waitFor();
+  assert.deepEqual(asked, [{ app: "chatgpt", way: "refresh" }]);
+  assert.match(await label("chatgpt"), /Wartet/);
+  assert.match(await panel.innerText(), /neuen lokalen Chat/);
+  assert.equal(await panel.locator("[data-again], [data-way], .test-result.ok").count(), 0);
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+});
+
 test("ChatGPT works through the entry of Codex: its card says whose access counts, and what ends it", async t => {
-  const { page, call, card, dialog, project, show } = await connections(t, { apps: [".codex"] });
+  const { page, call, card, dialog, project, show } = await connections(t, { apps: [".codex"], context: { serviceWorkers: "block" } });
   await call("POST", "/api/connect/app", { app: "chatgpt", access: { write: false, projects: [project] } });
   // No test starts the real apps. The page is told what the server says where both are there and Codex has its entry.
   await page.route("**/api/connect", async (route) => {
@@ -247,16 +279,26 @@ test("ChatGPT works through the entry of Codex: its card says whose access count
   });
   await show();
   const shared = /ChatGPT Desktop uses the connection of Codex\. What you allow Codex applies to both\./;
-  assert.match(await card("chatgpt").innerText(), new RegExp(`Set up, not used yet\\s+${shared.source}\\s+Next step: Start a new session in ChatGPT Desktop`));
-  assert.deepEqual(await card("chatgpt").locator("button").evaluateAll((all) => all.map(({ dataset: { act, app } }) => [act, app])), [["test-app", "codex"]], "a plugin of its own would change nothing");
+  assert.match(await card("chatgpt").innerText(), new RegExp(`Uses Codex access\\s+${shared.source}\\s+Read and add · Garden\\s+Next step: Start a new local chat in ChatGPT Desktop`));
+  assert.deepEqual(await card("chatgpt").locator("button").evaluateAll((all) => all.map(({ dataset: { act, app } }) => [act, app])), [["test-app", "codex"], ["edit-grant", "codex"]], "a plugin of its own would change nothing");
   for (const id of ["chatgpt", "codex"]) assert.match(await page.locator(`[data-grant="${id}"]`).innerText(), shared);
-  await page.locator('[data-act=edit-grant][data-app="codex"]').click();
+  await card("chatgpt").locator('[data-act=edit-grant][data-app="codex"]').click();
   assert.match(await dialog.innerText(), shared);
   await dialog.locator("[value=cancel]").first().click();
   await page.locator('[data-act=revoke-grant][data-app="chatgpt"]').click();
   assert.match(await dialog.innerText(), /still works through the connection of Codex\. Disconnect Codex as well to end its access\./);
   assert.doesNotMatch(await dialog.innerText(), /loses access/);
   await dialog.locator("[value=cancel]").first().click();
+  const revision = async () => ({ expected_revision: (await call("GET", `/api/projects/${project}/rev`)).rev });
+  await call("PATCH", `/api/projects/${project}`, { ...await revision(), aiAccess: "none" });
+  await page.reload();
+  await card("chatgpt").getByText(/No projects are currently visible/).waitFor();
+  assert.doesNotMatch(await card("chatgpt").innerText(), /Garden/);
+  await call("PATCH", `/api/projects/${project}`, { ...await revision(), aiAccess: "write" });
+  await call("POST", `/api/projects/${project}/archive`, await revision());
+  await page.reload();
+  await card("chatgpt").getByText(/Read only · Garden/).waitFor();
+  assert.doesNotMatch(await card("chatgpt").innerText(), /Read and add/);
   await page.unrouteAll({ behavior: "ignoreErrors" });
 });
 
@@ -480,7 +522,7 @@ test("ChatGPT that did not open can be opened again from the first steps and fro
   await dialog.locator(".facts").waitFor();
   await confirm();
   await sheet.locator("[data-step=wait]").waitFor();
-  assert.match(await sheet.innerText(), /opens on the Astwerk plugin\. Connect it there and start a new chat\. If it is already connected there or another page opens, go to Plugins → Personal first\./);
+  assert.match(await sheet.innerText(), /Connect Astwerk in ChatGPT Desktop\..*Plugins → Personal first\. Start a new local chat on this computer\./);
   await sheet.locator("[data-again]", { hasText: "Open again" }).click();
   await until(() => asked.length === 2);
   await show();

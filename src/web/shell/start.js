@@ -75,7 +75,7 @@ const STEPS = {
     <p class="start-links">${!!direct.length && link("page", t("Another one"), integrations)}${link("start-later", t("Start without connecting"))}</p>`,
   wait: ({ waits }) => html`<h2>${waits.installed ? t("One step in {name}", { name: waits.name }) : t("Where do you use your AI?")}</h2><p>${waits.installed ? lastStep(waits) : t("Desktop app not detected. To use the browser, paste a chat reply instead.")}</p>
     ${waits.installed && html`<p class="start-wait" role="status">${t("Listening for {name}. It shows up here by itself.", { name: appLabel(waits) })}</p>`}
-    <p class="start-links">${link("start-paste", t("I use a web chat"))}${waits.installed && (!waits.entry || waits.kind === "plugin") && link("connect-app", t("Open again"), html`data-app="${waits.id}" data-again`)}${link("page", t("Setup instructions"), integrations)}${link("cancel-app", t("Cancel"), html`data-app="${waits.id}"`)}</p>`,
+    <p class="start-links">${link("start-paste", t("I use a web chat"))}${waits.canRefresh && link("connect-app", t("Refresh plugin"), html`data-app="${waits.id}" data-way="refresh"`)}${waits.installed && (!waits.entry || waits.kind === "plugin" && !waits.pluginCopy) && link("connect-app", t("Open again"), html`data-app="${waits.id}" data-again`)}${link("page", t("Setup instructions"), integrations)}${link("cancel-app", t("Cancel"), html`data-app="${waits.id}"`)}</p>`,
   paste({ possible }) {
     const { text, name, plan, message, retry, saving } = draft, fits = !!(plan?.entries || plan?.tasks);
     return html`<h2>${t("Bring one good answer")}</h2><p>${t("Paste a reply from any chat. Headings become branches in a new project.")}</p>

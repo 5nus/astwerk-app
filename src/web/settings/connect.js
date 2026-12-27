@@ -53,12 +53,24 @@ const button = (act, { id }, label, { primary = false, data = "" } = {}) => html
 const shared = (id) => (id === "codex" ? appOf("chatgpt").installed : appOf(id)?.through) && t("ChatGPT Desktop uses the connection of Codex. What you allow Codex applies to both.");
 const manualWarning = () => t("The manual entry remains active regardless of this permission. Remove it in the app and restart the app.");
 
+/** A working launcher alone says nothing about which projects a chat can use. */
+function chatAccess(grant, detail) {
+  const { sees, adds, reads } = effectiveAccess(grant.write, grant.projects?.map(each => each.id));
+  const visible = [adds.length && t("Read and add · {names}", { names: names(adds) }), reads.length && t("Read only · {names}", { names: names(reads) })].filter(Boolean);
+  return { detail: html`${detail && html`${detail}<br>`}${visible.join(" · ") || t("No projects are currently visible.")}`,
+    next: !sees.length ? t("Check the permissions for {app} and AI access per project below.", { app: grant.name })
+      : (grant.app === "codex" || !grant.used) && t("Start a new local chat in ChatGPT Desktop on this computer and ask which Astwerk projects it can see.") };
+}
+
 /** What a card says about an app and offers to do: { tone, label, detail, next, buttons }. */
 function describe(app) {
   if (app.through) {
-    const codex = appOf(app.through), { detail, ...rest } = describe(codex.state === "verbunden" ? { ...codex, name: app.name } : codex);
+    const codex = appOf(app.through), { detail, ...rest } = describe(codex), grant = grantOf(codex.id);
+    if (codex.state === "verbunden" && grant) return { ...rest, label: t("Uses Codex access"), ...chatAccess(grant, shared(app.id)),
+      buttons: [...rest.buttons, button("edit-grant", codex, t("Change access"))] };
     return { ...rest, detail: html`${shared(app.id)} ${detail}` };
   }
+  if (app.preparing) return { label: t("Preparing the local connection …"), buttons: [] };
   const { id, name, kind, entry, installed, restart, folders, problem } = app, direct = DIRECT[id], who = { app: direct ? appLabel(app) : name }, grant = grantOf(id);
   const connect = (label, primary = true) => app.canWrite && button("connect-app", app, label, { primary }), testing = !!tests.get(id)?.running;
   const unable = !app.canWrite && t("Astwerk cannot find {app} in the terminal and therefore cannot write the entry itself. Install {app} so that it starts in the terminal, then reload this page.", who);
@@ -68,16 +80,22 @@ function describe(app) {
       next: manualWarning(), buttons: direct ? [] : [connect(t("Choose access"))] };
     case "verbunden": {
       const last = grant ? grant.used : state.clients.find((client) => isFrom(app, client))?.lastSeen, met = last || grant?.started;
-      return { tone: met ? "ok" : "idle", label: met ? t("Connected") : t("Set up, not used yet"),
+      const card = { tone: met ? "ok" : "idle", label: met ? t("Connected") : t("Set up, not used yet"),
         detail: last && t("Last used {when}", { when: when(last) }),
         next: last ? "" : met ? t("Start a new chat in {app} and ask which projects it can see.", who) : restart ? t("Restart {app}. Astwerk will then be available there.", who)
           : t("Start a new session in {app} and ask “Which projects can you see in Astwerk?” Allow the tool call if asked.", who),
         buttons: [button("test-app", app, testing ? t("Testing …") : html`${icon("check", 14)} ${t("Run local test")}`, { data: testing && "disabled" })] };
+      return id === "chatgpt" && grant ? { ...card, ...chatAccess(grant, card.detail), buttons: [...card.buttons, button("edit-grant", app, t("Change access"))] } : card;
     }
-    case "wartet": return { tone: "warn", label: installed ? t("Waiting for {app}", who) : t("Prepared · desktop app not detected"),
-      detail: !installed && t("Using the browser? You can cancel this permission and use copy and paste above."),
-      next: pendingStep(app),
-      buttons: [installed && (!entry || kind === "plugin") && button("connect-app", app, t("Open again"), { primary: true, data: html`data-again` }), kind === "extension" && !entry && installed && button("connect-app", app, t("Set up without the extension"), { data: html`data-way="entry"` }), button("cancel-app", app, t("Cancel"))] };
+    case "wartet": {
+      if (app.pluginCopy === "stale" && installed) return { tone: "warn", label: t("ChatGPT has an older copy of the plugin"),
+        detail: app.canRefresh && t("Refresh the local Astwerk plugin here or in ChatGPT. Your project permissions stay the same."), next: pendingStep(app),
+        buttons: [app.canRefresh && button("connect-app", app, t("Refresh plugin"), { primary: true, data: html`data-way="refresh"` }), button("cancel-app", app, t("Cancel"))] };
+      return { tone: "warn", label: installed ? t("Waiting for {app}", who) : t("Prepared · desktop app not detected"),
+        detail: !installed && t("Using the browser? You can cancel this permission and use copy and paste above."),
+        next: pendingStep(app),
+        buttons: [installed && (!entry || kind === "plugin" && !app.pluginCopy) && button("connect-app", app, t("Open again"), { primary: true, data: html`data-again` }), kind === "extension" && !entry && installed && button("connect-app", app, t("Set up without the extension"), { data: html`data-way="entry"` }), button("cancel-app", app, t("Cancel"))] };
+    }
     case "anderer-stand": return { tone: "warn", label: t("Different configuration"), detail: t("The entry uses different settings, a different data folder or another installation."),
       next: unable || t("“Point to this Astwerk” replaces the entry. The previous file is backed up first."), buttons: [connect(t("Point to this Astwerk"))] };
     case "verschoben": return { tone: "warn", label: t("Astwerk has moved"), detail: rich("{app} still looks for it in the old place: {file}", { ...who, file: html`<code>${app.movedFrom}</code>` }),
@@ -270,7 +288,7 @@ async function load() {
   }
   if (mine !== turn) return;
   if (S.view === "integrations") {
-    if (state.apps.some(({ state: at }) => at === "wartet") || state.browser?.pending || (grantOf(WEB.id) && !grantOf(WEB.id).used)) timer = setTimeout(load, 1800);
+    if (state.apps.some(({ state: at, preparing }) => at === "wartet" || preparing) || state.browser?.pending || (grantOf(WEB.id) && !grantOf(WEB.id).used)) timer = setTimeout(load, 1800);
     else if (grantOf(WEB.id)) timer = setTimeout(load, 10_000);
   }
 }
@@ -284,9 +302,11 @@ export async function openApps(key) {
 }
 
 /** An AI app starts Astwerk by its place. Who moved or renamed the file hears of it here, and not only when a chat fails. */
-export async function watchPlace() {
+export async function watchPlace(remaining = 80) {
   const { apps } = await api("GET", "/api/connect").catch(() => ({ apps: [] })), lost = apps.filter((app) => app.state === "verschoben"); // “Your AI” says what is wrong
+  if (remaining && apps.some(app => app.preparing)) return setTimeout(() => watchPlace(remaining - 1), 2000);
   if (lost.length) toast(t("Astwerk has moved. No longer connected: {apps}", { apps: lost.map(appLabel).join(", ") }), "error", { label: t("Connect again"), run: guard(() => openApps(DIRECT[lost[0].id] ? "direct" : "local")) });
+  else if (apps.some(app => app.installed && !app.through && app.pluginCopy === "stale")) toast(t("ChatGPT has an older copy of the plugin"), "error", { label: t("Your AI"), run: guard(() => openApps("direct")) });
 }
 
 export function renderConnections(view) {
@@ -309,13 +329,20 @@ const accessFields = ({ write, history, projects }) => html`<details class="gran
     <div class="grant-list">${allProjects().map(({ id, name, aiAccess, archived }) => html`<label><input type="checkbox" name="g-project" value="${id}" ${projects?.some((each) => each.id === id) && "checked"}> ${projectLabel({ id, name })}${
       aiAccess === "none" ? html` <small>${t("(blocked for AI)")}</small>` : archived && html` <small>${t("(in the archive)")}</small>`}</label>`)}</div></fieldset></details>`;
 
+/** Project restrictions apply even to a connection allowed to edit everything. */
+function effectiveAccess(write, projects) {
+  const all = allProjects(), scope = projects && new Set(projects);
+  const sees = all.filter(({ id, aiAccess }) => aiAccess !== "none" && (!scope || scope.has(id)));
+  const editable = each => write && each.aiAccess === "write" && !each.archived;
+  return { all, sees, adds: sees.filter(editable), reads: sees.filter(each => !editable(each)) };
+}
 /** What a choice means for the projects there are now, and who gets to read it. */
 function meaning(app, { write, projects }) {
   const missing = projects && !projects.length && html`<p class="error-box" role="alert">${t("Choose at least one project.")}</p>`;
-  const all = allProjects(), back = projects ? [] : S.trash.filter(({ aiAccess }) => aiAccess !== "none"), sees = all.filter(({ id, aiAccess }) => aiAccess !== "none" && (!projects || projects.includes(id))), adds = write ? sees.filter(({ aiAccess, archived }) => aiAccess === "write" && !archived) : [];
+  const { all, sees, adds, reads } = effectiveAccess(write, projects), back = projects ? [] : S.trash.filter(({ aiAccess }) => aiAccess !== "none");
   /** The choice of all projects also counts for those that do not exist yet. */
   const list = (some, open) => (projects || !open ? names(some) : some.length ? t("{names} and every project you create later", { names: names(some) }) : t("Every project you create later"));
-  return html`${missing}<dl class="facts">${facts([[t("Reads and adds to"), list(adds, write)], [t("Only reads"), list(sees.filter((each) => !adds.includes(each)), !write)], [t("Once restored from the trash"), names(back)], [t("Never sees"), names(all.filter((each) => !sees.includes(each)))],
+  return html`${missing}<dl class="facts">${facts([[t("Reads and adds to"), list(adds, write)], [t("Only reads"), list(reads, !write)], [t("Once restored from the trash"), names(back)], [t("Never sees"), names(all.filter((each) => !sees.includes(each)))],
     [t("Goes to {provider}", { provider: reader(app) }), t("What {app} looks up for your questions: titles, texts and file contents, together with your chat.", { app: appLabel(app) })]])}</dl>`;
 }
 /** Asks what an app may see, and says at once what that means. Resolves to { write, history, projects } or null. */
@@ -402,7 +429,7 @@ Object.assign(ACTIONS, {
     const access = repeat ? undefined : await chooseAccess(app, t("Connect {app}", { app: name }), direct && !app.installed ? t(direct.prepare) : t("Connect"), given, {
       after: direct ? html`${!app.installed && note(t("Only continue if you have the desktop app. This permission cannot connect a web chat."))}${app.kind === "plugin" && replaces && note(replaces)}${nextStep(lastStep({ ...app, entry: app.entry && given.extension !== true }))}` : html`<p class="set-note">${manner(app)}${replaces && ` ${replaces}`}</p>${shared(id) && note(shared(id))}` });
     if (!repeat && !access) return;
-    const done = waiting(direct && app.installed ? t("Opening {app} …", { app: name }) : t("Adding Astwerk to {app} …", { app: name }));
+    const done = waiting(way === "refresh" ? t("Refreshing plugin …") : direct && app.installed ? t("Opening {app} …", { app: name }) : t("Adding Astwerk to {app} …", { app: name }));
     tests.delete(id);
     try { opened.set(id, await api("POST", "/api/connect/app", { app: id, access, way })); }
     finally { done(); await load(); announce(); }

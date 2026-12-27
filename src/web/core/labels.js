@@ -30,7 +30,15 @@ export const relationLabel = (relation, reverse = false) => RELATIONS[relation]?
 
 export { appLabel };
 /** What is left to do in Claude or ChatGPT once Astwerk has been handed over; `entry`: it stands in the app's configuration instead of an extension. */
-export const lastStep = ({ name, kind, entry, installed }) => (kind === "plugin" ? (installed ? t("ChatGPT Desktop opens on the Astwerk plugin. Connect it there and start a new chat. If it is already connected there or another page opens, go to Plugins → Personal first.") : t("In ChatGPT Desktop, go to Plugins → Personal, connect Astwerk and start a new chat.")) : entry ? t("Quit {app} completely and open it again.", { app: appLabel({ name }) }) : t("In Claude Desktop, select “Install” and confirm. If Claude asks you to sign in, do that first."));
+export function lastStep({ name, kind, entry, installed, pluginCopy }) {
+  if (kind === "plugin") {
+    if (pluginCopy === "stale") return t("In ChatGPT Desktop, open Plugins → Personal to reload the plugin list. Then start a new local chat on this computer.");
+    if (pluginCopy === "current") return t("The local plugin is up to date. Check that Astwerk is enabled in ChatGPT Desktop and start a new local chat on this computer.");
+    return installed ? t("Connect Astwerk in ChatGPT Desktop. If it is already connected or another page opens, open Plugins → Personal first. Start a new local chat on this computer.")
+      : t("In ChatGPT Desktop, go to Plugins → Personal, connect Astwerk and start a new local chat on this computer.");
+  }
+  return entry ? t("Quit {app} completely and open it again.", { app: appLabel({ name }) }) : t("In Claude Desktop, select “Install” and confirm. If Claude asks you to sign in, do that first.");
+}
 
 // Ordinary links only. The chat receives neither a local path nor project text.
 export const browserChats = () => html`<div class="row-btns browser-chats">${[["ChatGPT", "https://chatgpt.com/"], ["Claude", "https://claude.ai/new"]].map(([app, url]) =>

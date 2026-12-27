@@ -737,3 +737,108 @@ fs.writeFileSync(process.env.CODEX_HOME + "/config.toml", action === "remove" ? 
   finally { fs.chmodSync(shelf, 0o700); }
   assert.deepEqual([card("codex"), current.state().grants.map(({ app: id }) => id)], [["fehlt"], ["chatgpt"]]);
 });
+
+test("an installed ChatGPT plugin with the old launcher can be refreshed without granting access again", { skip: process.platform !== "linux" }, async t => {
+  const home = path.join(app.dir, "plugin update"), at = name => path.join(home, name), db = openWorkspace(at("Daten"));
+  t.after(() => db.close());
+  const image = at("Astwerk.AppImage"), script = at("start.sh"), serve = ["mcp", "--data", db.dir], plugin = at(".codex/plugins/astwerk");
+  fs.writeFileSync(script, "exit 0\n");
+  const apps = unpacked => connector(db, {
+    start: { command: image, args: [at("start.mjs"), "--no-sandbox", ...serve], env: { ELECTRON_RUN_AS_NODE: "1", ASTWERK_ENV: "production" }, unpacked },
+    options: { home, env: {} }, chatgpt: { available: () => true, open: async () => true },
+  });
+  const old = apps(), current = apps([script, image, ...serve]), card = () => current.state().apps.find(each => each.id === "chatgpt");
+  const refresh = () => current.connect({ app: "chatgpt", way: "refresh" });
+  await old.connect({ app: "chatgpt", access: { write: false, projects: null } });
+  const version = json(path.join(plugin, ".codex-plugin/plugin.json")).version, cache = at(".codex/plugins/cache/personal/astwerk"), copy = path.join(cache, version);
+  fs.cpSync(plugin, copy, { recursive: true });
+  const config = at(".codex/config.toml"), settings = '[plugins."astwerk@personal"]\nenabled = true\n';
+  fs.writeFileSync(config, settings);
+  const { grants } = current.state();
+  const migration = current.keepUp();
+  assert.equal(card().preparing, true);
+  await migration;
+  assert.ok(!card().preparing);
+  assert.equal(card().pluginCopy, "stale");
+  assert.equal(card().canRefresh, false, "without a command only ChatGPT can update the copy");
+  const cli = at(".local/bin/codex"), log = at("calls"), mode = at("mode");
+  fs.mkdirSync(path.dirname(cli), { recursive: true });
+  fs.writeFileSync(cli, `#!${process.execPath}
+const fs = require("node:fs"), at = process.env.HOME, settings = process.env.CODEX_HOME, plugin = settings + "/plugins/astwerk";
+const action = process.argv.slice(2).join(" "), mode = fs.readFileSync(at + "/mode", "utf8"), cache = settings + "/plugins/cache/personal/astwerk";
+fs.appendFileSync(at + "/calls", action + "\\n");
+if (action === "plugin list --marketplace personal --json") {
+  if (mode === "change") fs.appendFileSync(settings + "/config.toml", "# changed");
+  if (mode === "error") throw Error("private diagnostic");
+  console.log(JSON.stringify({ installed: [{ pluginId: "astwerk@personal", version: fs.readdirSync(cache)[0], installed: true, enabled: mode !== "disabled",
+    source: { source: "local", path: mode === "other" ? at : plugin } }] }));
+} else if (action === "plugin add astwerk@personal --json") {
+  if (mode !== "ignore") {
+    const version = JSON.parse(fs.readFileSync(plugin + "/.codex-plugin/plugin.json")).version;
+    fs.rmSync(cache, { recursive: true });
+    fs.cpSync(plugin, cache + "/" + version, { recursive: true });
+  }
+  if (mode === "changed during add") fs.appendFileSync(settings + "/config.toml", "# concurrent");
+  if (mode === "market changed") fs.appendFileSync(at + "/.agents/plugins/marketplace.json", " ");
+  console.log(JSON.stringify({ pluginId: "astwerk@personal", version: JSON.parse(fs.readFileSync(plugin + "/.codex-plugin/plugin.json")).version }));
+} else process.exit(1);
+`, { mode: 0o755 });
+  assert.equal(card().canRefresh, true);
+  assert.equal(fs.existsSync(log), false, "looking at the card never starts a CLI");
+  await assert.rejects(current.connect({ app: "chatgpt", way: "refresh", access: { write: true, projects: null } }), { status: 409 });
+  fs.appendFileSync(config, '[mcp_servers.astwerk]\ncommand = "other"\n');
+  assert.equal(card().through, "codex");
+  assert.ok(!card().canRefresh);
+  await assert.rejects(refresh(), { status: 409 });
+  fs.writeFileSync(config, settings);
+  fs.renameSync(cache, at("elsewhere"));
+  fs.symlinkSync(at("elsewhere"), cache);
+  assert.equal(card().pluginCopy, undefined);
+  await assert.rejects(refresh(), { status: 409 });
+  fs.unlinkSync(cache);
+  fs.renameSync(at("elsewhere"), cache);
+  fs.writeFileSync(path.join(plugin, "local"), "mine");
+  await assert.rejects(refresh(), { status: 409 });
+  fs.unlinkSync(path.join(plugin, "local"));
+  const manifest = path.join(plugin, ".codex-plugin/plugin.json"), original = fs.readFileSync(manifest);
+  fs.writeFileSync(manifest, JSON.stringify({ ...json(manifest), version: "1.0.0" }));
+  assert.equal(card().pluginCopy, undefined);
+  await assert.rejects(refresh(), { status: 409 });
+  fs.writeFileSync(manifest, original);
+  assert.equal(fs.existsSync(log), false);
+  for (const attempt of ["error", "disabled", "other", "change", "ignore"]) {
+    fs.writeFileSync(mode, attempt);
+    fs.writeFileSync(log, "");
+    await assert.rejects(refresh(), { status: 409, message: /^Öffne in ChatGPT Desktop Plugins/ });
+    assert.equal(fs.readFileSync(log, "utf8").includes("plugin add"), attempt === "ignore");
+    assert.equal(fs.readFileSync(config, "utf8"), settings + (attempt === "change" ? "# changed" : ""));
+    fs.writeFileSync(config, settings);
+    assert.deepEqual(current.state().grants, grants);
+  }
+  const market = at(".agents/plugins/marketplace.json"), previous = fs.readFileSync(market, "utf8"), kept = at("earlier");
+  const backups = file => fs.readdirSync(path.dirname(file)).filter(name => name.startsWith(path.basename(file) + ".vor-astwerk-")).map(name => path.join(path.dirname(file), name));
+  fs.cpSync(copy, kept, { recursive: true });
+  for (const [attempt, file, before, extra] of [["changed during add", config, settings, "# concurrent"], ["market changed", market, previous, " "]]) {
+    const saved = new Set(backups(file));
+    fs.writeFileSync(mode, attempt);
+    await assert.rejects(refresh(), { status: 409 });
+    assert.equal(fs.readFileSync(file, "utf8"), before + extra, "a concurrent change stays");
+    const backup = backups(file).find(name => !saved.has(name));
+    assert.equal(fs.readFileSync(backup, "utf8"), before);
+    assert.equal(fs.statSync(backup).mode & 0o777, 0o600);
+    fs.writeFileSync(file, before);
+    fs.rmSync(cache, { recursive: true });
+    fs.cpSync(kept, copy, { recursive: true });
+  }
+  fs.writeFileSync(mode, "update");
+  const pending = refresh();
+  await assert.rejects(refresh(), { status: 409 });
+  assert.deepEqual(await pending, { app: "chatgpt", refreshed: true });
+  assert.deepEqual([card().pluginCopy, card().state], ["current", "wartet"], "only a real start proves the connection");
+  assert.deepEqual(current.state().grants, grants);
+  assert.equal(fs.readFileSync(config, "utf8"), settings);
+  await assert.rejects(refresh(), { status: 409 });
+  await current.disconnect("chatgpt");
+  await assert.rejects(refresh(), { status: 409 });
+  assert.deepEqual(current.state().grants, []);
+});

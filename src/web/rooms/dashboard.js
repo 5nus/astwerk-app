@@ -1,7 +1,6 @@
-// The dashboard: figures at a glance, the notes and sources of the project as
-// a tree of its topics, and the to-do list. It reads the same entries as the
-// map; nothing is stored twice.
-import { $, $$, ACTIONS, FOLDER, S, area, create, quickAdd, domain, draw, families, fileSign, go, guard, html, hueOf, icon, isTopic, item, kids, kindLabel, kindPlural, msg, paged, placeSibling, publicView, scoped, shortDate, subtree, t, tc, topicsIn, trail } from "../core.js";
+// The dashboard shows notes and sources by topic, web links across the
+// project and the to-do list. It reads the same entries as the mind map.
+import { $, $$, ACTIONS, FOLDER, S, area, create, quickAdd, domain, draw, families, fileSign, go, html, hueOf, icon, isTopic, item, kids, kindLabel, kindPlural, markdown, msg, paged, placeSibling, publicView, safeUrl, scoped, shortDate, subtree, t, tc, topicsIn, trail } from "../core.js";
 import { openItem, topicMenu } from "../parts.js";
 import { bindTodos } from "./todos.js";
 
@@ -9,7 +8,9 @@ import { bindTodos } from "./todos.js";
 const TABS = {
   notes: ["note", msg("New note"), msg("No notes yet. The first one needs no topic; you can file it later.")],
   sources: ["source", msg("New source"), msg("No sources yet. Add a link or drag a file into the window.")],
+  links: ["source", msg("New source"), msg("No web links here yet. Add a source with an address or paste a link into an entry.")],
 };
+const tabTitle = (name) => name === "links" ? tc("web", "Links") : kindPlural(TABS[name][0]);
 let ui = null;
 /** What somebody has open, for each project and this session: `tab`, `scope`, the one main topic shown, `open`, the folders, and `selected`, the one chosen last. */
 function state() {
@@ -17,7 +18,8 @@ function state() {
   if (ui?.key !== key) {
     let saved = {};
     try { saved = JSON.parse(sessionStorage.getItem(key)) ?? {}; } catch { /* begins anew */ }
-    const { tab = "notes", scope = null, selected = null, open } = saved;
+    const { scope = null, selected = null, open } = saved;
+    const tab = Object.hasOwn(TABS, saved.tab) ? saved.tab : "notes";
     // At first the way to the latest entry is open.
     const latest = () => S.data.items.filter((entry) => area(entry) === tab && item(entry.parent)).sort((a, b) => b.updated.localeCompare(a.updated))[0];
     ui = { key, tab, scope, selected, open: new Set(Array.isArray(open) ? open : trail(latest()?.parent).map(({ id }) => id)) };
@@ -76,17 +78,40 @@ function outlineRows(counts) {
       <button type="button" class="ol-go" data-act="ol-topic" data-id="${id}" title="${t("Open topic “{title}”", { title })}" aria-label="${t("Open topic")}">${icon("external", 14)}</button></div>`;
   });
 }
+// Link destinations are independent of the entry kind and of which folders
+// happen to be open. Read the text only in this tab, using the editor's parser.
+const addresses = new WeakMap();
+function webLinksOf(entry) {
+  const saved = addresses.get(entry);
+  if (saved && saved.url === entry.url && saved.body === entry.body) return saved.links;
+  const webLinks = new Set(), url = safeUrl(entry.url);
+  if (url && /^https?:/i.test(url)) webLinks.add(url);
+  if (/https?:\/\/|www\./i.test(entry.body)) markdown(entry.body, { webLinks });
+  const links = [...webLinks];
+  addresses.set(entry, { body: entry.body, url: entry.url, links });
+  return links;
+}
+function linkRows() {
+  const { key, scope } = state(), entries = scope === null ? S.data.items : subtree(scope, [item(scope)]);
+  const withLinks = entries.filter(entry => webLinksOf(entry).length).sort((a, b) => b.updated.localeCompare(a.updated));
+  if (!withLinks.length) return null;
+  return paged(`links-${key}-${scope}`, withLinks, entry => html`<div class="ol-row file ol-links" data-key="e${entry.id}" role="listitem" style="--d:0">
+    <button type="button" class="ol-main" data-act="${isTopic(entry) ? "ol-topic" : "open"}" data-id="${entry.id}">${fileSign(entry)}<span class="ol-name">${entry.title}</span></button>
+    ${paged(`links-${key}-entry-${entry.id}`, webLinksOf(entry), url => html`<a href="${url}" target="_blank" rel="noopener noreferrer" title="${url}"><bdi>${url}</bdi>${icon("external", 14)}</a>`)}
+  </div>`);
+}
 function browser(list) {
   const { tab, scope, selected } = state(), [kind, add, empty] = TABS[tab], topics = families(), target = item(selected), counts = new Map();
-  for (const entry of subtree(null).reverse()) {
+  if (tab !== "links") for (const entry of subtree(null).reverse()) {
     const n = (counts.get(entry.id) ?? 0) + Number(area(entry) === tab);
     if (n) counts.set(entry.parent, (counts.get(entry.parent) ?? 0) + n);
   }
-  return html`<section class="panel browser" aria-label="${t("Notes and sources")}"><header class="br-head">
-      <div class="tabs" role="tablist">${Object.entries(TABS).map(([name, [each]]) => html`<button type="button" role="tab" aria-selected="${name === tab}" class="${name === tab && "on"}" data-act="dash-tab" data-tab="${name}">${icon(each, 15)} ${kindPlural(each)}</button>`)}</div><span class="gap"></span>
+  const rows = tab === "links" ? linkRows() : (topics.length || list.length) && outlineRows(counts);
+  return html`<section class="panel browser" aria-label="${t("Notes, sources and links")}"><header class="br-head">
+      <div class="tabs" role="tablist">${Object.keys(TABS).map(name => html`<button type="button" role="tab" aria-selected="${name === tab}" class="${name === tab && "on"}" data-act="dash-tab" data-tab="${name}">${tabTitle(name)}</button>`)}</div><span class="gap"></span>
       ${topics.length > 0 && html`<select id="dash-scope" class="scope" aria-label="${t("Main topic")}"><option value="">${t("All topics")}</option>${topics.map(({ id, title }) => html`<option value="${id}" ${id === scope && "selected"}>${title}</option>`)}</select>`}
       <button type="button" class="btn small" data-act="dash-new" title="${target ? t("{action} in “{title}”", { action: t(add), title: target.title }) : t(add)}">${icon("plus", 14)} ${kindLabel(kind)}</button></header>
-    <div class="outline" data-key="${tab}" role="tree" aria-label="${t("{title} by topic", { title: kindPlural(kind) })}" data-scroll-key="outline-${tab}">${topics.length || list.length ? outlineRows(counts) : html`<div class="br-empty">${icon(kind, 26)}<p>${t(empty)}</p></div>`}</div></section>`;
+    <div class="outline" data-key="${tab}" role="${tab === "links" ? "list" : "tree"}" aria-label="${tab === "links" ? tabTitle(tab) : t("{title} by topic", { title: tabTitle(tab) })}" data-scroll-key="outline-${tab}">${rows || html`<div class="br-empty">${icon(kind, 26)}<p>${t(empty)}</p></div>`}</div></section>`;
 }
 // A row near the viewport stays in normal flow, including on resize and when
 // reached by keyboard. Only the distant part of a long outline defers layout.

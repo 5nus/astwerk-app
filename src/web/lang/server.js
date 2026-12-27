@@ -595,6 +595,7 @@ const MESSAGES = {
   "Nur PDF-Dateien haben eine Textebene.": "Only PDF files have a text layer.",
   "Nur PDF-Dateien lassen sich seitenweise durchsuchen.": "Only PDF files can be searched by page.",
   "Nur Word-, PowerPoint- und Excel-Dateien enthalten Bildteile.": "Only Word, PowerPoint and Excel files contain embedded images.",
+  "Öffne in ChatGPT Desktop Plugins → Persönlich, prüfe die Verbindung mit Astwerk und starte einen neuen lokalen Chat.": "In ChatGPT Desktop, open Plugins → Personal, check the connection to Astwerk and start a new local chat.",
   "Öffne zuerst die Vorschau der Sicherung.": "Open the backup preview first.",
   "Ohne DOI oder Adresse gibt es nichts abzurufen.": "Enter a DOI or an address to retrieve information.",
   "page muss eine Seitenzahl ab 1 sein.": "page must be a page number starting at 1.",

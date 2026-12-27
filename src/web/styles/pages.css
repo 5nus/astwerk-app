@@ -40,17 +40,17 @@
   @container main (max-width: 980px) { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 34px; }
   @container main (max-width: 640px) { flex: none; grid-template: minmax(300px, auto) auto / minmax(0, 1fr); gap: 30px; }
 }
-.br-head { gap: 8px; .gap { flex: 1; } }
+.br-head { gap: 4px 8px; flex-wrap: wrap; .gap { flex: 1; } }
 .tabs { display: flex; gap: 2px; margin-left: -12px;
   button { display: flex; align-items: center; height: 32px; padding: 0 12px; border-radius: 9px; font-size: 15px; font-weight: 600; letter-spacing: -.01em; color: var(--muted); transition: background .15s, color .15s;
     &:is(:hover, .on) { color: var(--text); }
     &.on { background: var(--hover); }
   }
-  .i { display: none; }
+  @container main (max-width: 760px) { margin-left: -6px; button { padding-inline: 6px; font-size: 14px; } }
 }
-.scope { field-sizing: content; max-width: 210px; height: 32px; padding: 0 30px 0 10px; border-color: transparent; border-radius: 23px; font-size: 13px; color: var(--soft); background-color: transparent;
+.scope { field-sizing: content; min-width: 0; max-width: min(210px, 100%); height: 32px; padding: 0 30px 0 10px; border-color: transparent; border-radius: 23px; font-size: 13px; color: var(--soft); background-color: transparent;
   &:hover { border-color: var(--line-2); }
-  @container main (max-width: 560px) { display: none; }
+  @container main (max-width: 560px) { order: 1; margin-right: auto; }
 }
 /* The tree runs on beneath the lower edge of the window, and so does the list of tasks. */
 .outline { flex: 1; min-height: 0; margin-inline: -10px; padding: 8px 0 40px; overflow-y: auto; scrollbar-width: thin; mask-image: linear-gradient(#000 calc(100% - 40px), transparent);
@@ -65,6 +65,13 @@
   @container main (max-width: 640px) { overflow: visible; padding-bottom: 8px; mask-image: none; }
 }
 .ol-count { flex: none; font-size: 12.5px; font-weight: 500; font-variant-numeric: tabular-nums; color: var(--muted); }
+.ol-links { flex-direction: column; align-items: stretch; padding-block: 4px 7px;
+  .ol-main { flex: none; height: 30px; color: var(--text); font-weight: 540; }
+  a { display: flex; align-items: center; gap: 6px; min-height: 28px; padding: 3px 11px 3px 40px; font-size: 13px; color: var(--accent-text); }
+  bdi { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  a:hover bdi { text-decoration: underline; }
+  @media (pointer: coarse) { a, .ol-main { min-height: 40px; } }
+}
 .ol-date { flex: none; max-width: 40%; overflow: hidden; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; color: var(--faint); @container main (640px < width <= 980px) { display: none; } }
 .ol-go { position: absolute; right: 48px; top: 4px; display: grid; place-items: center; width: 24px; height: 23px; border-radius: 6px; color: var(--muted); background: var(--raised); opacity: 0;
   &:focus-visible { opacity: 1; }
@@ -219,6 +226,14 @@
   /* A narrow column keeps the ring and drops its figures. */
   @container column (max-width: 305px) { small { gap: 0; font-size: 0; } svg:last-child { display: none; } }
 }
+.td-column .td-row[data-group-parent] { margin-inline-start: min(28%, calc(var(--indent) * clamp(14px, 5cqw, 22px))); }
+.td-group .td-main[data-group] {
+  gap: 7px; font-weight: 570;
+  svg:first-child { fill: none; color: var(--muted); }
+  &[aria-expanded=true] svg:first-child { transform: rotate(90deg); }
+  svg:nth-child(2) { color: var(--folder); fill: color-mix(in srgb, currentColor 22%, transparent); }
+  span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
 .td-main i, .td-progress { width: 14px; height: 14px; border-radius: 50%; background: conic-gradient(var(--ring, var(--ok)) var(--pct), var(--line-3) 0); mask: radial-gradient(circle, transparent 42%, black 46%); }
 .td-more { flex: none; display: grid; place-items: center; width: 26px; height: 28px; border-radius: 7px; color: var(--muted);
   &:hover { color: var(--text); background: var(--td-line); }
@@ -284,7 +299,7 @@
   }
   .td-row { margin-bottom: 2px; padding: 0 5px 0 10px;
     &.td-active[data-folder] { color: var(--room); }
-    &.todo { gap: 13px; min-height: 48px; margin: 0; padding-inline: 13px 10px;
+    &.todo { gap: 13px; min-height: 48px; margin-block: 0; padding-inline: 13px 10px;
       & + .todo::before { left: 46px; }
       &:hover::before, &:hover + .todo::before { background: none; }
       @container tasks (max-width: 750px) or (max-height: 520px) { gap: 10px; padding-inline: 7px; }

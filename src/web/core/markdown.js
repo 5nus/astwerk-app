@@ -37,6 +37,7 @@ export function safeUrl(address) {
  * Markdown as markup. `tasks` lets task boxes be clicked. `lookup(id)` gives the entry behind [[#id]], `named(name)`
  * the id behind [[a name]]; without it such a link stays as written. `embed(id, section, width)` returns the markup
  * for a line that is only ![[#id]]. `headings`, a list, receives { level, text, line } of every top-level heading.
+ * `webLinks`, a set, collects the web addresses that actually become links, excluding e.g. code samples.
  */
 export function markdown(source, options = {}) {
   const lines = String(source ?? "").replace(/\r\n?/g, "\n").replace(/\u0000/g, "\ufffd").split("\n").map((text, n) => ({ text, n }));
@@ -201,7 +202,6 @@ const BLOCKS = [code, heading, rule, quote, remark, list, table, embedded, parag
 
 // ── Text ────────────────────────────────────────────────────
 
-const link = (url, words) => html`<a href="${url}" target="_blank" rel="noopener noreferrer">${words}</a>`;
 const follow = (id, section, words) => html`<button type="button" class="ref-inline" data-act="follow" data-id="${id}"${section && html` data-section="${section}"`}>${words}</button>`;
 
 // All opening brackets before the first ] have the same possible destination.
@@ -229,8 +229,12 @@ function replaceLinks(text, render) {
  * The formatting inside a line. Code, escaped signs and links are set aside as numbered places first, so that
  * emphasis never reaches into them; what is left is escaped before any tag is added.
  */
-export function inline(text, { lookup, named, notes } = {}) {
+export function inline(text, { lookup, named, notes, webLinks } = {}) {
   const kept = [], signs = new Map();
+  const link = (url, words) => {
+    if (webLinks && /^https?:/i.test(url)) webLinks.add(url);
+    return html`<a href="${url}" target="_blank" rel="noopener noreferrer">${words}</a>`;
+  };
   const keep = (markup) => `\u0000${kept.push(markup instanceof Markup ? markup : esc(markup)) - 1}\u0000`;
   const address = (written) => { const url = safeUrl(written); return keep(url ? link(url, written) : written); };
   let line = replaceCode(String(text ?? ""), inside => keep(html`<code>${inside.trim() || inside}</code>`))
