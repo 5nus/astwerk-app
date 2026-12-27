@@ -120,6 +120,7 @@ function assertQuiet(record) {
 
 // Exercise the exact entry exported for a fresh client, including revocation
 // while its process is still alive. The caller need not inherit AppImage flags.
+// On Linux, ChatGPT starts it from a process that can get no further rights.
 async function localClient(api, project, document) {
   const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
   const { StdioClientTransport } = await import("@modelcontextprotocol/sdk/client/stdio.js");
@@ -131,7 +132,8 @@ async function localClient(api, project, document) {
   const clean = { ...env, ...entry.env };
   for (const key of ["APPDIR", "APPIMAGE", "APPIMAGE_EXTRACT_AND_RUN", "NO_CLEANUP"]) delete clean[key];
   try {
-    await client.connect(new StdioClientTransport({ ...entry, env: clean, stderr: "ignore" }));
+    const [command, ...args] = [...(process.platform === "linux" ? ["setpriv", "--no-new-privs"] : []), entry.command, ...entry.args];
+    await client.connect(new StdioClientTransport({ command, args, env: clean, stderr: "ignore" }));
     const list = await call("list_projects");
     assert.deepEqual(JSON.parse(list.content[0].text).map(p => [p.id, p.access]), [[project.id, "read"]]);
     await readPaper(call, document);

@@ -11,7 +11,7 @@ import { createInterface } from "node:readline";
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual, promisify } from "node:util";
 import { inside } from "./archive-paths.mjs";
-import { codexSettings } from "./codex-settings.mjs";
+import { allowTools, codexSettings } from "./codex-settings.mjs";
 import { WEB, checkRemoval, forgetStart, grants, prepareGrant, publishFile, readExtension, revoke, writeConnectionFile } from "./connections.mjs";
 import { UserError } from "./errors.mjs";
 import { parseSettings } from "./json.mjs";
@@ -57,16 +57,16 @@ function claudeProgram({ packed }, system) {
 }
 /** Whether an app without a command is on this computer. Settings stay behind when a package goes. */
 const present = (app) => fs.existsSync(app.packed ?? path.dirname(app.file));
-/** The apps Astwerk knows. `clients`: how they name themselves; `cli`: the command that owns the configuration; `boxed`: the folder of its Flatpak, which can mount no AppImage; `others`: further places of its configuration; `program`: what takes its extension on Windows. */
+/** The apps Astwerk knows. `clients`: how they name themselves; `cli`: the command that owns the configuration; `boxed`: the folder of its Flatpak, which can mount no AppImage; `others`: further places of its configuration; `program`: what takes its extension on Windows; `confined`: ChatGPT starts what is entered there, without the right to mount an AppImage (26.1218 on Linux). */
 function appsOf({ home = os.homedir(), platform = process.platform, env = process.env } = {}) {
   const at = (...parts) => path.join(home, ...parts), codex = env.CODEX_HOME ?? at(".codex");
   const settings = platform === "win32" ? env.APPDATA ?? at("AppData", "Roaming") : platform === "darwin" ? at("Library", "Application Support") : env.XDG_CONFIG_HOME ?? at(".config");
   const system = { home, platform, env }, [claude, ...others] = placesOfClaude(settings, system), [windsurf, ...earlier] = placesOfWindsurf(system);
   return [
     { id: "claude-desktop", name: "Claude Desktop", vendor: "Anthropic", kind: "extension", format: "mcpServers", ...claude, others, ...(platform === "win32" && { program: claudeProgram(claude, system) }), clients: [/^claude-ai$/i] },
-    { id: "chatgpt", name: "ChatGPT Desktop", vendor: "OpenAI", kind: "plugin", format: "marketplace", file: at(".agents", "plugins", "marketplace.json"), plugin: path.join(codex, "plugins", NAME), root: path.resolve(home), clients: [/chatgpt|openai/i] },
+    { id: "chatgpt", name: "ChatGPT Desktop", vendor: "OpenAI", kind: "plugin", format: "marketplace", file: at(".agents", "plugins", "marketplace.json"), plugin: path.join(codex, "plugins", NAME), root: path.resolve(home), confined: true, clients: [/chatgpt|openai/i] },
     { id: "claude-code", name: "Claude Code", vendor: "Anthropic", format: "claude-code", file: at(".claude.json"), cli: "claude", clients: [/^claude-code$/i] },
-    { id: "codex", name: "Codex", vendor: "OpenAI", format: "codex", file: path.join(codex, "config.toml"), cli: "codex", clients: [/^codex/i] },
+    { id: "codex", name: "Codex", vendor: "OpenAI", format: "codex", file: path.join(codex, "config.toml"), cli: "codex", confined: true, clients: [/^codex/i] },
     { id: "gemini-cli", name: "Gemini CLI", vendor: "Google", format: "mcpServers", file: at(".gemini", "settings.json"), clients: [/gemini/i] },
     { id: "cursor", name: "Cursor", vendor: "Anysphere", format: "mcpServers", file: at(".cursor", "mcp.json"), restart: true, clients: [/^cursor/i] },
     { id: "vscode", name: "VS Code (Copilot)", vendor: "Microsoft", format: "servers", file: path.join(settings, "Code", "User", "mcp.json"), clients: [/visual studio code|^vscode/i] },
@@ -84,8 +84,11 @@ export function appName(id) {
   const app = appsOf().find((each) => each.id === id);
   return app ? appLabel(app) : null;
 }
-/** What an app has to start: this Astwerk on this data, under the app's own name. */
-const startOf = ({ start }, app) => ({ command: start.command, args: [...start.args, "--app", app.id], env: start.env ?? {} });
+/** What an app has to start: this Astwerk on this data, under the app's own name. `mounted`: without regard to what the app denies it. */
+function startOf({ start }, app, mounted = !app.confined || !start.unpacked) {
+  const [command, args] = mounted ? [start.command, start.args] : ["/bin/sh", start.unpacked];
+  return { command, args: [...args, "--app", app.id], env: start.env ?? {} };
+}
 /** The same as an entry in the app's configuration. In a Flatpak an AppImage unpacks itself and leaves that to the next start; the folder goes with the /tmp of the Flatpak. */
 function entryStart(context, app) {
   const start = startOf(context, app);
@@ -220,12 +223,14 @@ const sameCommand = (entry, { command, args }) => entry.command === command
   && args.length === entry.args.length && args.every((arg, i) => entry.args[i] === arg);
 const matches = (entry, start) => sameCommand(entry, start) && !entry.customized && isDeepStrictEqual(entry.env, start.env ?? {});
 /** Where the program of an entry lies: the entry names it, or hands it to the script that unpacks an AppImage first. */
-const programOf = ({ command, args }) => (args[0] === "-c" ? args[3] : command);
+const programOf = ({ command, args }) => (args[0] === "-c" ? args[3] : /\/start\.sh$/.test(args[0]) ? args[1] : command);
 /** The rest of what Astwerk writes: these data, under this app's name. */
 const meantBy = ({ args }) => args.slice(args.lastIndexOf("mcp"));
+/** Whether Astwerk wrote the entry for the same data and app, wherever its program lies. */
+const sameAstwerk = (entry, start) => !entry.customized && STARTED.test(entry.args.join("\n")) && isDeepStrictEqual([meantBy(entry), entry.env], [meantBy(start), start.env ?? {}]);
 /** The place this very Astwerk had when it wrote the entry, if nothing is there any more: somebody moved or renamed the file, or put another download in its place. */
 function movedFrom(entry, start) {
-  if (!entry || entry.customized || !STARTED.test(entry.args.join("\n")) || !isDeepStrictEqual([meantBy(entry), entry.env], [meantBy(start), start.env ?? {}])) return null;
+  if (!entry || !sameAstwerk(entry, start)) return null;
   const place = programOf(entry);
   return place !== programOf(start) && path.isAbsolute(place) && !fs.existsSync(place) ? place : null;
 }
@@ -271,8 +276,8 @@ const pluginSettings = ({ command, args, env }) => ({ mcpServers: { [NAME]: { co
 /** ChatGPT starts its own copy and keeps it as long as the version stays the same (26.1218). So every setup gets a new version. Its first part tells which program and data folder it stands for. */
 const pluginMark = (settings) => createHash("sha256").update(JSON.stringify(settings)).digest("hex").slice(0, 8);
 const pluginVersion = (settings) => `${VERSION}+${pluginMark(settings)}.${randomUUID().slice(0, 8)}`;
-/** The arguments of any Astwerk, wherever its program and its data lie (desktop/main.mjs, bin/astwerk.mjs, app.mjs). Without FUSE a short shell script unpacks the AppImage first. */
-const STARTED = /^(?:-c\nset -eu\n[\s\S]+\nastwerk-mcp\n[\\/][^\n]*\n|(?:--disable-warning=ExperimentalWarning\n)?[^\n]*[\\/](?:start|astwerk)\.mjs\n(?:--no-sandbox\n)?)mcp\n--data\n(?:[A-Za-z]:)?[\\/][^\n]*\n--app\n[a-z-]+$/;
+/** The arguments of any Astwerk, wherever its program and its data lie (desktop/main.mjs, bin/astwerk.mjs, app.mjs). Without FUSE, and for ChatGPT, a short shell script unpacks the AppImage first. */
+const STARTED = /^(?:-c\nset -eu\n[\s\S]+\nastwerk-mcp\n[\\/][^\n]*\n|[^\n]*\/start\.sh\n\/[^\n]*\n|(?:--disable-warning=ExperimentalWarning\n)?[^\n]*[\\/](?:start|astwerk)\.mjs\n(?:--no-sandbox\n)?)mcp\n--data\n(?:[A-Za-z]:)?[\\/][^\n]*\n--app\n[a-z-]+$/;
 /** Exactly what an Astwerk writes, though perhaps another installation or for another data folder. That entry may be pointed here. */
 function byAstwerk(app, saved) {
   const entry = plain(saved.mcpServers?.[NAME]);
@@ -383,7 +388,8 @@ async function viaCli(app, options, add, expected) {
   }
   let removed;
   try {
-    if (old && !old.folders) {
+    // Codex replaces an entry in one step. Without a step in between nothing is lost if Astwerk ends right now.
+    if (old && !old.folders && !(codex && add)) {
       await call(codex ? ["remove", NAME] : ["remove", "-s", "user", NAME]);
       removed = configuration(app.file);
       const left = entryOf(app, removed);
@@ -395,6 +401,9 @@ async function viaCli(app, options, add, expected) {
       const current = configuration(app.file), installed = entryOf(app, current);
       if (!installed || installed.folders || !matches(installed, add) ||
           !othersKept(removed === undefined ? before : removed, current, codex)) throw new Error();
+      // Codex wrote the entry anew, without the tools somebody allowed there for good. For the same Astwerk they stay allowed.
+      const tools = codex && old && sameAstwerk(old, add) ? Object.entries(old.tools).filter(([name]) => !Object.hasOwn(installed.tools, name)) : [];
+      if (tools.length) try { replace(app.file, allowTools(current, Object.fromEntries(tools)), current); } catch { /* Codex asks once more, all else works. */ }
     }
   } catch {
     // Keep an ambiguous file and the backup. Never echo a CLI's stderr:
@@ -449,7 +458,7 @@ function installedState(db, context, app, entry, grant, plugin) {
 /** Every app with its state. An extension or plugin counts as connected once the app has started it. */
 function appStatus(db, context) {
   const { options } = context, problems = new Map(), allowed = new Map(grants(db, problems).map((grant) => [grant.app, grant]));
-  return appsOf(options).map((app) => {
+  const list = appsOf(options).map((app) => {
     const cli = app.cli ? findCli(app.cli, options) : null, grant = allowed.get(app.id), { entry, problem: configProblem } = lookUp(app);
     const plugin = app.kind === "plugin" ? pluginState(app, startOf(context, app)) : null;
     const problem = problems.get(app.id) ?? problems.get("*") ?? configProblem ?? (grant ? null : plugin?.problem ?? null);
@@ -461,6 +470,10 @@ function appStatus(db, context) {
       ...(app.kind === "extension" && state === "wartet" && (grant?.extension ?? !entry) && { extensionFile: extensionPath(db) }),
       state, problem, ...(moved && { movedFrom: moved }), ...(problems.has(app.id) && { invalidGrant: true }), entry: !!entry, restart: !!app.restart, folders: entry?.folders ?? 0, match: app.clients.map(({ source, flags }) => [source, flags]), canWrite: app.cli ? !!cli : true };
   });
+  // ChatGPT also reads the settings of Codex. An Astwerk there goes before its own plugin of that name (26.1218), even one that nobody here can make out. So it works as Codex does, with the same rights.
+  const chatgpt = list.find(({ id }) => id === "chatgpt"), codex = list.find(({ id }) => id === "codex"), { entry, problem } = lookUp(appOf("codex", options));
+  if (chatgpt.installed && (entry || problem)) Object.assign(chatgpt, { through: codex.id, state: codex.state, problem: codex.problem });
+  return list;
 }
 
 /** Hands Claude its extension; nothing else is opened with the system's associations. `program`: what takes it on Windows. */
@@ -474,6 +487,22 @@ export async function openWithSystem(target, { program, platform = process.platf
 
 /** Opened straight from the disk image or its download folder, macOS runs the app in a place that is gone later. */
 const passing = ({ command }, platform = process.platform) => platform === "darwin" && /^\/Volumes\/Astwerk[^/]*\/|\/AppTranslocation\//.test(command);
+
+/** Without anything to start, the script only prepares its copy. A chat that had to wait for that might give up first. */
+const unpack = ({ start: { unpacked: [script, image] }, options }) => run("/bin/sh", [script, image], { timeout: 120_000, env: { ...process.env, ...(options?.home && { HOME: options.home }) } })
+  .catch(({ stderr, message }) => { throw new UserError(stderr?.trim().split("\n").at(-1) || message, 409); });
+/** After an update the copy is there before a chat needs it. Up to 0.4.0-beta.4 ChatGPT and Codex were told to mount the AppImage. What is still exactly like that gets the command that works. */
+async function keepUp(db, context) {
+  const { start, options = {} } = context, allowed = () => { const ids = grants(db).map(({ app }) => app); return appsOf(options).filter(({ id, confined }) => confined && ids.includes(id)); };
+  if (!start.unpacked || !allowed().length) return;
+  await unpack(context);
+  // Asked again: meanwhile somebody may have disconnected one of them.
+  for (const app of allowed()) try {
+    const { entry } = lookUp(app), next = startOf(context, app);
+    if (!entry || !matches(entry, startOf(context, app, true))) continue;
+    if (app.cli) await viaCli(app, options, next); else writePlugin(app, next, () => forgetStart(db, app.id));
+  } catch (error) { console.error(error); }
+}
 
 /** Allows the app what the person chose, and sets Astwerk up in it. `way: "entry"` avoids Claude's extension. An entry that is there is renewed or taken over, unless this permission came with the extension. */
 async function connectApp(db, context, { app: id, access, way: chosen }) {
@@ -496,6 +525,7 @@ async function connectApp(db, context, { app: id, access, way: chosen }) {
   };
   const commit = prepareGrant(db, app.id, access, { reuse: true, extension: way !== "entry", verifyClient });
   const install = async () => {
+    if (app.confined && context.start.unpacked) await unpack(context);
     if (bundle) {
       // Claude keeps starting what it installed before. Only a start of the new extension proves that it is there.
       if (!extensionMatches(db, start)) forgetStart(db, app.id);
@@ -531,12 +561,12 @@ async function disconnectApp(db, context, id) {
 async function cleanUp(app, context) {
   const { options = {} } = context, { entry } = lookUp(app), here = entryStart(context, app);
   if (!entry || entry.folders) return;
-  // What this Astwerk wrote before somebody moved it is as much its own, and would fail in the app for ever.
-  const moved = !matches(entry, here) && !!movedFrom(entry, here), expected = moved ? { command: entry.command, args: entry.args, env: entry.env } : here;
-  if (!matches(entry, expected)) return;
-  if (app.format !== "marketplace") return app.cli ? viaCli(app, options, null, expected) : writeEntry(app, null, expected);
+  // What this Astwerk wrote before an update, or before somebody moved it, is as much its own, and would fail in the app for ever.
+  if (![here, startOf(context, app, true)].some((start) => matches(entry, start)) && !movedFrom(entry, here)) return;
+  const own = { command: entry.command, args: entry.args, env: entry.env };
+  if (app.format !== "marketplace") return app.cli ? viaCli(app, options, null, own) : writeEntry(app, null, own);
   let files;
-  try { files = pluginFiles(app, moved ? expected : startOf(context, app)); }
+  try { files = pluginFiles(app, own); }
   catch (error) { if (error instanceof UserError) return; throw error; }
   const { manifest, config, before, settings, elsewhere, market, previous, others } = files;
   // Another Astwerk may take the plugin over at any moment. From then on nothing of it is ours to remove.
@@ -616,7 +646,7 @@ function probe({ command, args, env }, timeout = 20_000) {
 }
 
 /**
- * `context`: { start: { command, args, env } of this Astwerk over stdio, open(target),
+ * `context`: { start: { command, args, env } of this Astwerk over stdio, with { unpacked } for apps that let nobody mount an AppImage, open(target),
  * options: { home, env, platform } of the apps, sandbox: folder that stands in for the home folder }.
  */
 export function connector(db, context) {
@@ -633,7 +663,7 @@ export function connector(db, context) {
     start: passing(context.start, context.options?.platform) ? null : { command: context.start.command, args: context.start.args, env: context.start.env ?? {} },
   });
   return {
-    state, pair: browser?.pair, connect: (request) => connectApp(db, context, request), test: (id) => testApp(db, context, id),
+    state, pair: browser?.pair, connect: (request) => connectApp(db, context, request), test: (id) => testApp(db, context, id), keepUp: () => keepUp(db, context),
     async disconnect(id, expected) {
       checkRemoval(db, id, expected, id === WEB ? browser?.state().browser.pendingRevision : undefined);
       if (id === WEB && browser) await browser.disconnect();

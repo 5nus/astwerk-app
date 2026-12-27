@@ -95,7 +95,8 @@ await check("Sicherung", async () => { await api("POST", "/backups/create", {});
 const list = path.join(home, ".cursor/mcp.json"), servers = () => JSON.parse(fs.readFileSync(list, "utf8")).mcpServers;
 fs.mkdirSync(path.dirname(list), { recursive: true });
 fs.writeFileSync(list, '{"mcpServers":{"andere":{"command":"a","args":[]}}}');
-for (const app of ["claude-code", "codex", "cursor"]) {
+const APPS = ["claude-code", "codex", "chatgpt", "cursor"];
+for (const app of APPS) {
   await check(`KI verbinden: ${app}`, async () => {
     const { installed, state } = (await api("GET", "/connect")).apps.find((each) => each.id === app);
     await api("POST", "/connect/app", { app, access: { projects: [project.id], write: true, history: false } });
@@ -104,8 +105,10 @@ for (const app of ["claude-code", "codex", "cursor"]) {
     return `installiert ${installed}, vorher ${state}, ${answer.tools} Werkzeuge in ${answer.ms} ms`;
   });
 }
-await check("Antwort über stdio, während die App offen ist", async () => {
-  const { command, args, env: more } = servers().astwerk;
+// On Linux, ChatGPT starts Astwerk from a process that can get no further rights, and an AppImage needs them to mount itself.
+const plugin = () => JSON.parse(fs.readFileSync(path.join(home, ".codex/plugins/astwerk/.mcp.json"), "utf8")).mcpServers;
+for (const [name, entry, before] of [["Cursor", servers, []], ["ChatGPT", plugin, windows ? [] : ["setpriv", "--no-new-privs"]]]) await check(`Antwort über stdio an ${name}, während die App offen ist`, async () => {
+  const { command: program, args: given, env: more } = entry().astwerk, [command, ...args] = [...before, program, ...given];
   const child = spawn(command, args, { env: { ...env, ...more }, stdio: ["pipe", "pipe", "inherit"] });
   child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "probe", version: "1" } } })}\n`);
   const late = setTimeout(() => child.kill(), 20_000);
@@ -114,7 +117,7 @@ await check("Antwort über stdio, während die App offen ist", async () => {
   assert.equal(JSON.parse(first ?? "{}").result?.serverInfo?.name, "astwerk");
 });
 await check("Seite „Deine KI“", async () => { await view.evaluate(() => { location.hash = "#/integrations"; }); await wait(1500); await picture("3-ki"); });
-for (const app of ["claude-code", "codex", "cursor"]) {
+for (const app of APPS) {
   await check(`KI trennen: ${app}`, async () => {
     const { revision } = (await api("GET", "/connect")).grants.find((grant) => grant.app === app) ?? assert.fail("keine Freigabe da");
     await api("DELETE", `/connect/grants/${app}?expected_grant=${revision}`);

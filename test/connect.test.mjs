@@ -10,6 +10,7 @@ import { after, before, test } from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { chatGPTDesktop } from "../src/desktop/chatgpt.mjs";
+import { codexSettings } from "../src/server/codex-settings.mjs";
 import { appName, commandOf, connector, findCli, openWithSystem } from "../src/server/connect.mjs";
 import { launch } from "../src/server/open.mjs";
 import { openWorkspace } from "../src/server/workspace.mjs";
@@ -633,4 +634,106 @@ test("a moved AppImage: every way to connect is named, connects again with the s
   }
   await astwerk.disconnect("gemini-cli");
   assert.equal(entry().cwd, "/");
+});
+
+test("B182: ChatGPT lets nobody mount an AppImage, so it and Codex start an unpacked copy, and what an earlier version set up is put right", { skip: process.platform !== "linux" }, async (t) => {
+  const own = path.join(app.dir, "ausgepackt"), at = (...parts) => path.join(own, ...parts), image = at("Astwerk.AppImage"), shelf = at(".cache", "astwerk-unpacked"), root = path.resolve(import.meta.dirname, "..");
+  const program = (file, text) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text, { mode: 0o755 }); };
+  // Stands in for the AppImage, which cannot start here, only unpack itself.
+  program(image, `#!/bin/sh
+test "$1" = --appimage-extract || { echo "fusermount: mount failed: Operation not permitted" >&2; exit 127; }
+mkdir -p squashfs-root/resources
+for f in libffmpeg.so icudtl.dat v8_context_snapshot.bin resources/app.asar; do echo x > "squashfs-root/$f"; done
+printf '#!/bin/sh\\nshift\\nexec "%s" "%s" "$@"\\n' "${process.execPath}" "${root}/bin/astwerk.mjs" > squashfs-root/astwerk
+chmod +x squashfs-root/astwerk
+`);
+  // Stands in for Codex, which writes its settings itself.
+  program(at(".local", "bin", "codex"), `#!${process.execPath}
+const fs = require("node:fs"), [, , , action, ...rest] = process.argv, at = rest.indexOf("--"), [command, ...args] = rest.slice(at + 1), quoted = JSON.stringify;
+fs.appendFileSync(process.env.CODEX_HOME + "/calls", action + " ");
+const env = rest.slice(1, at).filter((each) => each !== "--env").map((each) => each.split("=")).map(([name, value]) => name + " = " + quoted(value) + "\\n").join("");
+fs.writeFileSync(process.env.CODEX_HOME + "/config.toml", action === "remove" ? "" : "[mcp_servers.astwerk]\\ncommand = " + quoted(command) + "\\nargs = " + quoted(args) + "\\n[mcp_servers.astwerk.env]\\n" + env);
+`);
+  const db = openWorkspace(at("Daten")), serve = ["mcp", "--data", at("Daten")], env = { ASTWERK_ENV: "production", ELECTRON_RUN_AS_NODE: "1" }, script = path.join(root, "src/desktop/start.sh"), ids = ["chatgpt", "codex"];
+  t.after(() => db.close());
+  const astwerk = (more) => connector(db, { start: { command: image, args: [at("Daten", "verbindungen", "start.mjs"), "--no-sandbox", ...serve], env, ...more }, options: { home: own, env: {}, platform: "linux" }, open: async () => true, chatgpt: { available: () => true, open: async () => true } });
+  const earlier = astwerk(), current = astwerk({ unpacked: [script, image, ...serve] }), copies = () => fs.readdirSync(shelf).filter((name) => name !== "lock");
+  const card = (id) => { const { state, through } = current.state().apps.find((each) => each.id === id); return through ? [state, through] : [state]; };
+  const plugin = at(".codex/plugins/astwerk/.mcp.json"), config = at(".codex/config.toml"), entries = () => [json(plugin).mcpServers.astwerk, codexSettings(fs.readFileSync(config)).entry].map(({ command, args }) => [command, ...args]);
+  const everything = () => fs.readdirSync(own, { recursive: true }).filter((name) => /^\.(?:codex|agents|cache)\//.test(name) && fs.statSync(at(name)).isFile()).sort().map((name) => [name, fs.readFileSync(at(name), "utf8")]);
+
+  await current.keepUp();
+  assert.ok(!fs.existsSync(at(".cache")), "who uses neither of them gets no copy");
+  for (const id of ids) await earlier.connect({ app: id, access: { write: false, projects: null } });
+  assert.deepEqual(entries().map(([command]) => command), [image, image]);
+  // What an earlier version wrote goes as well when somebody disconnects. Who does that while the copy is still being made ends with nothing.
+  for (const wait of [false, true]) {
+    const busy = wait && current.keepUp();
+    for (const id of ids) await current.disconnect(id);
+    await busy;
+    assert.deepEqual([fs.existsSync(plugin), fs.readFileSync(config, "utf8"), current.state().grants], [false, "", []]);
+    for (const id of ids) await earlier.connect({ app: id, access: { write: false, projects: null } });
+    fs.rmSync(at(".cache"), { recursive: true, force: true });
+  }
+  const { grants } = current.state(), calls = () => fs.readFileSync(at(".codex/calls"), "utf8");
+  assert.deepEqual(ids.map(card), [["anderer-stand", "codex"], ["anderer-stand"]]);
+  fs.rmSync(at(".codex/calls"));
+  // "Allow and don't ask me again" stands in the same entry. It is no reason to doubt it, and Codex drops it with every "add".
+  const allowed = { add_items: "approve", update_item: "approve" }, allow = () => fs.appendFileSync(config, Object.entries(allowed).map(([name, mode]) => `\n[mcp_servers.astwerk.tools.${name}]\napproval_mode = "${mode}"\n`).join("")), tools = () => codexSettings(fs.readFileSync(config)).entry.tools;
+  allow();
+  await current.keepUp();
+  assert.equal(calls(), "add ", "in one step, so that nothing is lost if Astwerk ends in between");
+  assert.deepEqual(entries(), ids.map((id) => ["/bin/sh", script, image, ...serve, "--app", id]));
+  assert.deepEqual(tools(), allowed);
+  assert.deepEqual([current.state().grants, copies().length], [grants, 1], "nobody is asked again, and no chat has to wait for the copy");
+  assert.ok(fs.readdirSync(at(".codex")).some((name) => name.startsWith("config.toml.vor-astwerk-")));
+  const before = everything();
+  await current.keepUp();
+  assert.deepEqual(everything(), before, "after that there is nothing left to do");
+  await current.connect({ app: "codex", access: { write: true, projects: null } });
+  assert.deepEqual(tools(), allowed, "other rights in Astwerk change nothing about when Codex asks");
+
+  // An entry in the settings of Codex goes before the plugin of ChatGPT. Then ChatGPT works through it, with what Codex may see.
+  assert.deepEqual(ids.map(card), [["verbunden", "codex"], ["verbunden"]]);
+  const chat = async (entry) => (await client(t, { ...entry, env: { ...env, ASTWERK_ENV: "test", HOME: own } }, "codex-mcp-client"))("list_projects");
+  assert.deepEqual(await chat(codexSettings(fs.readFileSync(config)).entry), []);
+  assert.deepEqual(current.state().grants.map(({ app: id, started }) => [id, !!started]), [["chatgpt", false], ["codex", true]]);
+  await current.disconnect("codex");
+  assert.deepEqual(ids.map(card), [["wartet"], ["fehlt"]]);
+  assert.deepEqual(await chat(json(plugin).mcpServers.astwerk), []);
+  assert.deepEqual(card("chatgpt"), ["verbunden"]);
+
+  // An update brings another AppImage. Its copy is there before a chat asks for it.
+  const [old] = copies();
+  fs.utimesSync(image, new Date(), new Date(Date.now() - 3_600_000));
+  await current.keepUp();
+  assert.deepEqual([copies().length, copies().includes(old)], [1, false]);
+  // What somebody changed by hand is left alone.
+  await earlier.connect({ app: "codex", access: { write: false, projects: null } });
+  const written = fs.readFileSync(config, "utf8"), mine = written.replace("[mcp_servers.astwerk.env]", "startup_timeout_sec = 60\n$&");
+  fs.writeFileSync(config, mine);
+  await current.keepUp();
+  assert.equal(fs.readFileSync(config, "utf8"), mine);
+  assert.deepEqual(ids.map(card), [["unlesbar", "codex"], ["unlesbar"]], "ChatGPT works through it all the same");
+  // Codex reads every one of these as an entry for Astwerk, and none of the others.
+  const start = '{ command = "/bin/true" }', spellings = [`[mcp_servers]\nother = ${start}\n\nastwerk = ${start}\n`, '[mcp_servers]\nastwerk.command = "/bin/true"\n', 'mcp_servers.astwerk.command = "/bin/true"\n', `model = "m"\n\nmcp_servers = { other = ${start} , "astwerk" = ${start} }\n`, 'mcp_servers = { other.command = "o", astwerk.command = "/bin/true" }\n', `mcp_servers = {\n  other = ${start},\n  astwerk = ${start},\n}\n`, 'notes = """\n[x] done\n"""\nmcp_servers.astwerk.command = "/bin/true"\n', '["mcp_servers"."astwerk"]\ncommand = "/bin/true"\n'];
+  for (const text of spellings) { fs.writeFileSync(config, text); assert.deepEqual(ids.map(card), [["unlesbar", "codex"], ["unlesbar"]], text); }
+  const others = ['[mcp_servers]\nmy-astwerk = { command = "astwerk" }\n[other]\nastwerk = 1\n', 'mcp_servers.other = { command = "astwerk" }\n', `mcp_servers = { other = { command = "o", env = { astwerk = "1" } } }\n`, '[mcp_servers]\nother.command = "o"\nother.env = {\n  astwerk = "1",\n}\n',
+    ...["mcp_servers.astwerk.enabled = true", "mcp_servers = { astwerk = { enabled = true } }"].map((line) => `[plugins."astwerk@personal"]\n${line}\n`)];
+  for (const text of others) { fs.writeFileSync(config, text); assert.deepEqual(card("codex"), ["fehlt"], text); }
+  // Another Astwerk is another matter: what was allowed there is not allowed here.
+  fs.writeFileSync(config, written.replaceAll(at("Daten"), at("Andere Daten")));
+  allow();
+  assert.deepEqual([tools(), card("codex")], [allowed, ["anderer-stand"]]);
+  await current.connect({ app: "codex" });
+  assert.deepEqual(tools(), {});
+  await current.disconnect("codex");
+
+  // Without room for the copy no app could start Astwerk. The person hears that at once, and nothing is allowed.
+  if (process.getuid() === 0) return; // root writes anywhere
+  fs.utimesSync(image, new Date(), new Date(Date.now() - 7_200_000));
+  fs.chmodSync(shelf, 0o500);
+  try { await assert.rejects(current.connect({ app: "codex", access: { write: true, projects: null } }), { status: 409, message: `Fehler beim Entpacken von Astwerk. Bitte Speicherplatz und Schreibrechte in ${shelf} prüfen.` }); }
+  finally { fs.chmodSync(shelf, 0o700); }
+  assert.deepEqual([card("codex"), current.state().grants.map(({ app: id }) => id)], [["fehlt"], ["chatgpt"]]);
 });

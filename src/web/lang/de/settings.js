@@ -83,6 +83,8 @@ export default {
   "Cancel and try again to get a new code.": "Brich ab und starte erneut, um einen neuen Code zu erhalten.",
   "Change access for {app}": "Zugriff von {app} ändern",
   "Change location": "Speicherort ändern",
+  "ChatGPT Desktop still works through the connection of Codex. Disconnect Codex as well to end its access.": "ChatGPT Desktop arbeitet weiter über die Verbindung von Codex. Trenne auch Codex, um den Zugriff zu beenden.",
+  "ChatGPT Desktop uses the connection of Codex. What you allow Codex applies to both.": "ChatGPT Desktop nutzt die Verbindung von Codex. Was du Codex erlaubst, gilt für beide.",
   "ChatGPT and Claude on the web cannot open local projects. You decide what to paste into the chat. No connection or permission is needed.": "ChatGPT und Claude im Browser können deine lokalen Projekte hier nicht direkt öffnen. Du entscheidest, was du in den Chat kopierst. Dafür brauchst du keine Freigabe.",
   "ChatGPT has used this connection.": "ChatGPT hat diese Verbindung genutzt.",
   "ChatGPT requested read access only.": "ChatGPT hat nur Lesezugriff angefordert.",

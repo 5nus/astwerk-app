@@ -234,6 +234,48 @@ test("ChatGPT, and an app that is not there yet", async (t) => {
   assert.ok(!fs.existsSync(path.join(home, ".codex/plugins/astwerk")), "nothing stays behind");
 });
 
+test("ChatGPT works through the entry of Codex: its card says whose access counts, and what ends it", async t => {
+  const { page, call, card, dialog, project, show } = await connections(t, { apps: [".codex"] });
+  await call("POST", "/api/connect/app", { app: "chatgpt", access: { write: false, projects: [project] } });
+  // No test starts the real apps. The page is told what the server says where both are there and Codex has its entry.
+  await page.route("**/api/connect", async (route) => {
+    const response = await route.fetch(), state = await response.json(), app = (id) => state.apps.find((each) => each.id === id);
+    Object.assign(app("codex"), { installed: true, canWrite: true, entry: true, state: "verbunden" });
+    Object.assign(app("chatgpt"), { installed: true, through: "codex", state: "verbunden" });
+    state.grants.push({ ...state.grants[0], app: "codex", name: "Codex", write: true, projects: null });
+    return route.fulfill({ response, json: state });
+  });
+  await show();
+  const shared = /ChatGPT Desktop uses the connection of Codex\. What you allow Codex applies to both\./;
+  assert.match(await card("chatgpt").innerText(), new RegExp(`Set up, not used yet\\s+${shared.source}\\s+Next step: Start a new session in ChatGPT Desktop`));
+  assert.deepEqual(await card("chatgpt").locator("button").evaluateAll((all) => all.map(({ dataset: { act, app } }) => [act, app])), [["test-app", "codex"]], "a plugin of its own would change nothing");
+  for (const id of ["chatgpt", "codex"]) assert.match(await page.locator(`[data-grant="${id}"]`).innerText(), shared);
+  await page.locator('[data-act=edit-grant][data-app="codex"]').click();
+  assert.match(await dialog.innerText(), shared);
+  await dialog.locator("[value=cancel]").first().click();
+  await page.locator('[data-act=revoke-grant][data-app="chatgpt"]').click();
+  assert.match(await dialog.innerText(), /still works through the connection of Codex\. Disconnect Codex as well to end its access\./);
+  assert.doesNotMatch(await dialog.innerText(), /loses access/);
+  await dialog.locator("[value=cancel]").first().click();
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+});
+
+test("the first steps do not offer ChatGPT while something in the settings of Codex goes before it", async t => {
+  const { page, base } = await connections(t, { apps: [".codex", ".config/Claude"], start: true });
+  await page.route("**/api/connect", async (route) => {
+    const response = await route.fetch(), state = await response.json(), app = (id) => state.apps.find((each) => each.id === id);
+    Object.assign(app("codex"), { installed: true, canWrite: true, entry: true, state: "anderer-stand" });
+    Object.assign(app("chatgpt"), { installed: true, through: "codex", state: "anderer-stand" });
+    app("claude-desktop").installed = true;
+    return route.fulfill({ response, json: state });
+  });
+  await page.goto(base);
+  const offered = page.locator("#start [data-act=connect-app]");
+  await offered.first().waitFor();
+  assert.deepEqual(await offered.allInnerTexts(), ["Claude Desktop"]);
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+});
+
 test("ChatGPT that starts another Astwerk: one click brings it here, an entry changed by hand gets no button", async t => {
   const file = ".codex/plugins/astwerk/.mcp.json", theirs = { mcpServers: { astwerk: { command: "/elsewhere/Astwerk.AppImage", args: ["/elsewhere/data/verbindungen/start.mjs", "--no-sandbox", "mcp", "--data", "/elsewhere/data", "--app", "chatgpt"], env: { ELECTRON_RUN_AS_NODE: "1", ASTWERK_ENV: "production" } } } };
   const { home, page, card, dialog, show, label, confirm } = await connections(t, { apps: [".codex"], files: { [file]: JSON.stringify(theirs) } });

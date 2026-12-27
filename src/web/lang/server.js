@@ -79,6 +79,8 @@ const MESSAGES = {
   "Fehlende oder beschädigte Anhänge: {files}": "Missing or damaged attachments: {files}",
   "Unvollständiger Export nach {target}. Fehlende Dateien: {files}": "Partial export to {target}. Missing files: {files}",
   "{app} hat die Konfiguration geändert. Vorherige Fassung: {file}": "{app} changed the configuration. Previous version: {file}",
+  "Fehler beim Entpacken von Astwerk. Bitte Speicherplatz und Schreibrechte in {folder} prüfen.": "Astwerk could not be unpacked. Please check the free space and the permissions of {folder}.",
+  "Fehler: Astwerk liegt nicht mehr unter {file}. Öffne Astwerk und verbinde die App erneut.": "Astwerk is no longer at {file}. Open Astwerk and connect the app again.",
   "{app} konnte nicht verbunden werden. Vorherige Fassung: {file}": "Could not connect {app}. Previous version: {file}",
   "Die Zugriffsrechte haben sich geändert. Bitte erneut verbinden.": "Access permissions have changed. Please reconnect.",
   "Anhang „{name}“ von #{id} fehlt oder ist beschädigt.": "Attachment “{name}” of #{id} is missing or damaged.",

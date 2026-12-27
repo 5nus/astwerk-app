@@ -99,10 +99,10 @@ function withConnections(db, use, create = false) {
   });
 }
 
-/** The AppImage launcher and extension share the same private directory as grants. */
+/** The AppImage launchers and extension share the same private directory as grants. */
 export function writeConnectionFile(db, name, bytes, validate) {
   const device = name === WEB + ".device";
-  if (!device && !["start.mjs", "Astwerk.mcpb"].includes(name) && !/^[a-z][a-z-]{1,30}\.json$/.test(name)) throw inaccessible();
+  if (!device && !["start.mjs", "start.sh", "Astwerk.mcpb"].includes(name) && !/^[a-z][a-z-]{1,30}\.json$/.test(name)) throw inaccessible();
   const file = path.join(connectionFolder(db), name);
   withConnections(db, (dir, here) => {
     const place = path.join(dir, name), target = identity(place);

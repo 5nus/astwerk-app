@@ -49,10 +49,16 @@ function pendingStep(app) {
   return html`${t("In Claude Desktop, open Settings → Desktop app → Extensions → Manage. Under Advanced settings, choose “Install Extension” and select this file.")} ${copyable(app.extensionFile)}`;
 }
 const button = (act, { id }, label, { primary = false, data = "" } = {}) => html`<button type="button" class="btn small ${primary && "primary"}" data-act="${act}" data-app="${id}" ${data}>${label}</button>`;
+/** ChatGPT Desktop reads the settings of Codex as well. So whoever allows one of them something allows it both. */
+const shared = (id) => (id === "codex" ? appOf("chatgpt").installed : appOf(id)?.through) && t("ChatGPT Desktop uses the connection of Codex. What you allow Codex applies to both.");
 const manualWarning = () => t("The manual entry remains active regardless of this permission. Remove it in the app and restart the app.");
 
 /** What a card says about an app and offers to do: { tone, label, detail, next, buttons }. */
 function describe(app) {
+  if (app.through) {
+    const codex = appOf(app.through), { detail, ...rest } = describe(codex.state === "verbunden" ? { ...codex, name: app.name } : codex);
+    return { ...rest, detail: html`${shared(app.id)} ${detail}` };
+  }
   const { id, name, kind, entry, installed, restart, folders, problem } = app, direct = DIRECT[id], who = { app: direct ? appLabel(app) : name }, grant = grantOf(id);
   const connect = (label, primary = true) => app.canWrite && button("connect-app", app, label, { primary }), testing = !!tests.get(id)?.running;
   const unable = !app.canWrite && t("Astwerk cannot find {app} in the terminal and therefore cannot write the entry itself. Install {app} so that it starts in the terminal, then reload this page.", who);
@@ -99,7 +105,7 @@ function card(app) {
   const { tone = "", label, detail, next, buttons } = describe(app);
   return html`<article class="app-card" data-key="${app.id}" data-app-card="${app.id}" data-state="${app.state}"><header><b>${app.name}</b><small>${app.vendor}</small></header>
     <p class="app-state ${tone}"><span class="dot"></span><span>${label}</span></p>${detail && html`<p class="app-detail">${detail}</p>`}${next && nextStep(next)}
-    ${buttons.some(Boolean) && html`<div class="row-btns">${buttons}</div>`}${app.state === "verbunden" && result(app)}</article>`;
+    ${buttons.some(Boolean) && html`<div class="row-btns">${buttons}</div>`}${app.state === "verbunden" && result(appOf(app.through ?? app.id))}</article>`;
 }
 
 // ── The page ────────────────────────────────────────────────
@@ -186,7 +192,7 @@ function flowSection() {
 
 const rights = ({ write, history, projects }) => [write ? t("Read and add") : t("Read only"), history && t("with history"), projects ? names(projects, 20) || t("no projects") : t("all projects")].filter(Boolean).join(" · ");
 const grantRow = (grant) => html`<div class="access-row" data-key="${grant.app}" data-grant="${grant.app}"><div class="ar-name"><b>${grant.name}</b><small>${rights(grant)}</small>
-  ${appOf(grant.app)?.state === "ohne-auswahl" && html`<small>${manualWarning()}</small>`}
+  ${appOf(grant.app)?.state === "ohne-auswahl" && html`<small>${manualWarning()}</small>`}${shared(grant.app) && html`<small>${shared(grant.app)}</small>`}
   <small>${t("Allowed {when}", { when: when(grant.created) })} · ${grant.used ? t("last used {when}", { when: when(grant.used) }) : t("not used yet")} · ${t("goes to {provider}", { provider: reader(grant) })}</small></div>
   <span class="row-btns"><button type="button" class="btn small" data-act="edit-grant" data-app="${grant.app}">${t("Change access")}</button><button type="button" class="btn small danger" data-act="revoke-grant" data-app="${grant.app}">${t("Disconnect")}</button></span></div>`;
 const grantsSection = () => section("grants", t("Allowed connections"), state.grants.length
@@ -260,7 +266,7 @@ async function load() {
     opened.delete(app.id);
     toast(t("{app} is connected. You can now use Astwerk in the chat.", { app: appLabel(app) }));
     announce();
-    if (DIRECT[app.id]) await check(app.id);
+    if (DIRECT[app.id]) await check(app.through ?? app.id);
   }
   if (mine !== turn) return;
   if (S.view === "integrations") {
@@ -394,7 +400,7 @@ Object.assign(ACTIONS, {
     const app = appOf(id), direct = DIRECT[id], name = app.name, given = permission(id);
     const repeat = again !== undefined || !!way, replaces = app.state === "anderer-stand" && t("The existing Astwerk entry and its settings will be replaced after a backup.");
     const access = repeat ? undefined : await chooseAccess(app, t("Connect {app}", { app: name }), direct && !app.installed ? t(direct.prepare) : t("Connect"), given, {
-      after: direct ? html`${!app.installed && note(t("Only continue if you have the desktop app. This permission cannot connect a web chat."))}${app.kind === "plugin" && replaces && note(replaces)}${nextStep(lastStep({ ...app, entry: app.entry && given.extension !== true }))}` : html`<p class="set-note">${manner(app)}${replaces && ` ${replaces}`}</p>` });
+      after: direct ? html`${!app.installed && note(t("Only continue if you have the desktop app. This permission cannot connect a web chat."))}${app.kind === "plugin" && replaces && note(replaces)}${nextStep(lastStep({ ...app, entry: app.entry && given.extension !== true }))}` : html`<p class="set-note">${manner(app)}${replaces && ` ${replaces}`}</p>${shared(id) && note(shared(id))}` });
     if (!repeat && !access) return;
     const done = waiting(direct && app.installed ? t("Opening {app} …", { app: name }) : t("Adding Astwerk to {app} …", { app: name }));
     tests.delete(id);
@@ -405,15 +411,16 @@ Object.assign(ACTIONS, {
   "cancel-app": guard(({ dataset: { app } }) => removalOf(app)()),
   "test-app": ({ dataset: { app } }) => check(app),
   "edit-grant": guard(async ({ dataset: { app: id } }) => {
-    const app = appOf(id), access = await chooseAccess(app, t("Change access for {app}", { app: app.name }), t("Save"), permission(id), { before: note(app.state === "ohne-auswahl" ? manualWarning() : t("The change applies from the next call. The connection itself stays.")) });
+    const app = appOf(id), access = await chooseAccess(app, t("Change access for {app}", { app: app.name }), t("Save"), permission(id), { before: html`${note(app.state === "ohne-auswahl" ? manualWarning() : t("The change applies from the next call. The connection itself stays."))}${shared(id) && note(shared(id))}` });
     if (!access) return;
     await api("PATCH", `/api/connect/grants/${id}`, access);
     await load();
     toast(t("Access for {app} changed.", { app: app.name }));
   }),
   "revoke-grant": guard(async ({ dataset: { app: id } }) => {
-    const { name, kind, state } = appOf(id), app = { app: name }, remove = removalOf(id);
+    const { name, kind, state, through } = appOf(id), app = { app: name }, remove = removalOf(id);
     if (!await ask(t("Disconnect {app}?", app), state === "ohne-auswahl" ? note(manualWarning())
+      : through ? note(t("ChatGPT Desktop still works through the connection of Codex. Disconnect Codex as well to end its access."))
       : state === "anderer-stand" ? note(t("The customized entry stays in place. This permission will be withdrawn. Check access to any other installations separately."))
       : html`<p>${t("{app} loses access to Astwerk immediately. Your projects remain unchanged.", app)}</p>
       ${note(id === WEB.id ? t("The plugin stays in ChatGPT. You can remove it there. Previously retrieved information may remain in your chats.")

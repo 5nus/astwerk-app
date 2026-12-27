@@ -66,13 +66,15 @@ shift
 
 /**
  * The command that reaches this Astwerk without a window. An AppImage unpacks to a new place with every start,
- * so a small file with a fixed place finds the program from there.
+ * so a small file with a fixed place finds the program from there. `unpacked`: what /bin/sh gets where an app
+ * lets nobody mount one (start.sh).
  */
 function startCommand() {
   const program = path.join(app.getAppPath(), "bin", "astwerk.mjs"), image = ownImage(), env = { ELECTRON_RUN_AS_NODE: "1", ...(app.isPackaged && { ASTWERK_ENV: "production" }) };
   if (!app.isPackaged || !image) return { command: process.execPath, args: [program], env };
+  const unpacked = [writeConnectionFile({ dir: folder }, "start.sh", fs.readFileSync(new URL("start.sh", import.meta.url))), image];
   if (process.platform === "linux" && (process.env.APPIMAGE_EXTRACT_AND_RUN || path.basename(process.env.APPDIR ?? "").startsWith("appimage_extracted_")))
-    return { command: "/bin/sh", args: ["-c", extractForStdio, "astwerk-mcp", image], env };
+    return { command: "/bin/sh", args: ["-c", extractForStdio, "astwerk-mcp", image], env, unpacked };
   const starter = writeConnectionFile({ dir: folder }, "start.mjs", `// Finds the program inside the running AppImage.
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -80,7 +82,7 @@ process.argv = process.argv.filter((arg) => arg !== "--no-sandbox");
 await import(pathToFileURL(path.join(path.dirname(process.execPath), ${JSON.stringify(path.relative(path.dirname(process.execPath), program))})));
 `);
   // Where the system forbids a sandbox, the AppImage puts --no-sandbox in front unless it is there already. Without a window it means nothing.
-  return { command: image, args: [starter, "--no-sandbox"], env };
+  return { command: image, args: [starter, "--no-sandbox"], env, unpacked };
 }
 /** What the AppImage added to the environment is for this process, not for the programs it opens. */
 function cleanEnvironment() {

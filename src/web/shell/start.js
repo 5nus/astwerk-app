@@ -47,7 +47,7 @@ function first() {
   const entries = own().filter((entry) => !isTopic(entry)).sort((a, b) => a.id - b.id);
   return entries.find(byApp) ?? entries[0];
 }
-const appIn = (condition) => connect?.apps.find(({ state }) => state === condition);
+const appIn = (condition) => connect?.apps.find(({ state, through }) => state === condition && !through); // what works through another app is named there
 /** The AI that may work here: { name, canCreate }. */
 function connected() {
   const app = appIn("verbunden"), grant = app && connect.grants.find((each) => each.app === app.id);
@@ -56,7 +56,7 @@ function connected() {
 /** What can be connected from here: Claude and ChatGPT where they are installed, else what the page of the connections offers. */
 function ways() {
   const apps = connect?.apps.filter(({ installed }) => installed) ?? [];
-  return { direct: apps.filter(({ kind }) => kind !== "entry"), possible: !!apps.length };
+  return { direct: apps.filter(({ kind, through }) => kind !== "entry" && !through), possible: !!apps.length };
 }
 let checking;
 /** Asks for the state of the connections, once at a time. */

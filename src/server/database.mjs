@@ -85,10 +85,10 @@ export function workspaceFiles(dir) {
   if (!stat?.size) {
     const exists = name => fs.lstatSync(path.join(dir, name), { throwIfNoEntry: false });
     const connections = exists("verbindungen"), profile = exists("fenster");
-    // The launcher and Chromium can run before the first database opens.
+    // The launchers and Chromium can run before the first database opens.
     // An actual grant or saved window placement, however, requires a past session.
     if (stat || (folder && fs.readdirSync(files).length) ||
-        (connections && (!connections.isDirectory() || fs.readdirSync(path.join(dir, "verbindungen")).some(name => name !== "start.mjs"))) ||
+        (connections && (!connections.isDirectory() || fs.readdirSync(path.join(dir, "verbindungen")).some(name => !["start.mjs", "start.sh"].includes(name)))) ||
         (profile && (!profile.isDirectory() || exists("fenster/lage.json"))) ||
         ["backups", ".astwerk-backup-series", "backup-settings.json", "orphaned-attachments", "learning.db", "learning.db-wal",
           "learning.db-shm", "learning.db-journal", "astwerk.db-wal", "astwerk.db-shm", "astwerk.db-journal"].some(exists)) throw missingDatabase();

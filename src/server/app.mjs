@@ -102,8 +102,9 @@ function startBoard(dir, { start, real, chatgpt, install, request, host, demo, p
   // Only the exclusive board can start an analysis. A lease left at this
   // point belongs to an earlier board, even if its deadline is in the future.
   db.run("UPDATE assistant_state SET lease = NULL, expires = NULL WHERE lease IS NOT NULL");
-  const connections = connector(db, { browser: browserChat(db, closing.signal, backups.restoring), sandbox: home, options: home ? { home, env: {} } : {}, open: home ? async () => false : openWithSystem,
-    chatgpt: home ? null : chatgpt, start: { ...start, args: [...start.args, "mcp", "--data", db.dir] } });
+  const serve = ["mcp", "--data", db.dir], connections = connector(db, { browser: browserChat(db, closing.signal, backups.restoring), sandbox: home, options: home ? { home, env: {} } : {}, open: home ? async () => false : openWithSystem,
+    chatgpt: home ? null : chatgpt, start: { ...start, args: [...start.args, ...serve], unpacked: start.unpacked && [...start.unpacked, ...serve] } });
+  connections.keepUp().catch((error) => console.error(error)); // nobody waits for it
   const updates = updater({ source: RELEASES, folder: path.join(db.dir, "updates"), install, before: backups.beforeUpdate, request });
   const server = createServer(db, { connections, updates, backups, host, support: support(problems), assistant: { home, closing: closing.signal } });
   // A test neither asks the published addresses for a new version nor keeps backups.
