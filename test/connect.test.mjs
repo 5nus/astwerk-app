@@ -137,11 +137,12 @@ test("Claude Desktop from a Flatpak: found, and Astwerk's AppImage starts althou
   const own = path.join(app.dir, "flatpak"), folder = path.join(own, ".var/app/io.example.Claude/config/Claude"), image = path.join(own, "Astwerk.AppImage"), shelf = path.join(own, ".cache/astwerk-appimage");
   fs.mkdirSync(folder, { recursive: true });
   // Stands in for the AppImage: unpacks itself, tells how it was started, and answers with what it hears, as a program from its own folder.
+  // That program is a shell, since not every cat works under another name. It speaks only once it runs from there.
   fs.writeFileSync(image, `#!/bin/sh
-if [ "$1" = --appimage-extract ]; then mkdir squashfs-root && cp "$0" squashfs-root/AppRun && cp "$(command -v cat)" squashfs-root/astwerk; exit; fi
-echo "$$ $ELECTRON_RUN_AS_NODE $0 $*"
-if [ -e "\${0%/*}/astwerk" ]; then exec "\${0%/*}/astwerk"; fi
-exec cat
+if [ "$1" = --appimage-extract ]; then mkdir squashfs-root && cp "$0" squashfs-root/AppRun && cp "$(readlink -f /bin/sh)" squashfs-root/astwerk; exit; fi
+program="\${0%/*}/astwerk"
+[ -e "$program" ] || program=/bin/sh
+exec "$program" -c 'echo "$$ $ELECTRON_RUN_AS_NODE $*"; while IFS= read -r line; do printf "%s\\n" "$line"; done' astwerk "$0" "$@"
 `, { mode: 0o755 });
   const db = openWorkspace(path.join(own, "Daten")), access = { write: false, projects: null, future: true }, opened = [];
   t.after(() => db.close());
