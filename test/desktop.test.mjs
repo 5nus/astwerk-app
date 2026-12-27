@@ -152,7 +152,8 @@ test("macOS (simulated): Squirrel gets the checked package from this process", a
   for (const program of ["/Volumes/Astwerk/Astwerk.app/Contents/MacOS/Astwerk", "/private/var/folders/x/AppTranslocation/1/d/Astwerk.app/Contents/MacOS/Astwerk"]) assert.equal(installerFor({ packaged: true, platform: "darwin", program, native }), null);
 });
 
-test("N10: simulated AppImage replacement does not use a preexisting stage or discard later edits", async t => {
+// The clock of Windows is too coarse to tell two writes in a row apart, and no AppImage runs there.
+test("N10: simulated AppImage replacement does not use a preexisting stage or discard later edits", { skip: process.platform === "win32" }, async t => {
   const dir = folder(t), target = path.join(dir, "Astwerk.AppImage"), next = path.join(dir, "download"), own = path.join(dir, "notes");
   fs.writeFileSync(target, "alt", { mode: 0o755 });
   fs.writeFileSync(next, "neu");
