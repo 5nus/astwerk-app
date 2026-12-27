@@ -1,0 +1,578 @@
+/* The whiteboard: one sheet that the camera moves as a whole, with the map on it and the rooms beside
+   the map. Whatever follows the zoom is calculated here from a few numbers of the camera and never has
+   a transition, which would start anew with every frame. What lies inside a room is in rooms.css and
+   pages.css. */
+
+/* Caveat 500, Latin, @fontsource/caveat 5.3.1, SIL OFL in fonts/OFL-caveat.txt */
+@font-face { font-family: Caveat; font-weight: 500; font-display: swap; src: url(/fonts/caveat-latin.woff2) format("woff2"); }
+
+/* ── In the window ─────────────────────────────────────── */
+body[data-view=tree] {
+  /* The light around the core is painted once per window. A map that moves repaints only itself. */
+  #view::before { content: ""; position: absolute; inset: 0; transform: translateZ(0); pointer-events: none; background: radial-gradient(ellipse closest-side, color-mix(in srgb, var(--accent) 7%, transparent), transparent); }
+  #toast { width: max-content; }
+  &:has(.mobile-pages, .stage:not([data-room]) .space-switch) #toast { bottom: 72px; }
+  &.immersive {
+    :is(#side, #top) { display: none; }
+    @media (min-width: 901px) { #app { grid-template-columns: minmax(0, 1fr) auto; } }
+  }
+  /* On a phone the map leaves room for a sign, not for a field. */
+  @media (max-width: 455px) {
+    &:not(.searching) {
+      #search-slot { min-width: 38px; max-width: 38px; }
+      #search-box { justify-content: center; padding: 0; color: var(--soft); .i { pointer-events: none; } }
+      #search { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+    }
+  }
+}
+/* Beside an open entry the branches run on underneath the paper and end there, not at a line. */
+@media (min-width: 901px) {
+  body.editing[data-view=tree] {
+    &:not(:has(.stage[data-room])) #view { overflow: visible; clip-path: inset(0 calc(36px - var(--sheet-w)) 0 0); }
+    #view::before, .stage:not([data-room])::after { right: calc(-1 * (var(--sheets) + var(--gap))); }
+    .stage:not([data-room]) { contain: layout; overflow: visible; }
+  }
+}
+
+.stage { position: absolute; inset: 0; isolation: isolate; overflow: clip; contain: layout paint; cursor: grab; touch-action: none; user-select: none; --side-edge: 28px; --sheet-x: -236px; --sheet-y: -60px; --canvas-label: var(--text); --canvas-dim: var(--muted);
+  body.side-closed & { --side-edge: 0px; --sheet-x: 0px; }
+  @media (max-width: 900px) { --side-edge: 0px; --sheet-x: 0px; --sheet-y: -96px; }
+  /* The sheet runs on beneath the header and the sidebar, so the map dims into the light of the sheet there.
+     This layer repeats that light at the same place of the window and stands still while the map moves. */
+  &::after { content: ""; position: absolute; z-index: 3; inset: 0; pointer-events: none; background: var(--light), var(--bg); background-size: 100vw 100dvh; background-position: var(--sheet-x) var(--sheet-y);
+    mask: linear-gradient(#000, transparent) top / 100% 30px no-repeat, linear-gradient(90deg, #000, transparent) left / var(--side-edge) 100% no-repeat; }
+  &.shallow::after { background-size: 100% 6px, var(--side-edge) 100%; }
+  &:is([data-room], .passing:not(.departing))::after, .immersive &:not(.arranging)::after { display: none; }
+  /* While an area is moved, a line shows where it is level with another one. */
+  &.arranging.moving::after { z-index: 5; mask: none; background: linear-gradient(var(--violet), var(--violet)) var(--guide-left, -2px) 0 / 1px 100% no-repeat, linear-gradient(var(--violet), var(--violet)) 0 var(--guide-top, -2px) / 100% 1px no-repeat; }
+  &:focus-visible { outline: 2px solid transparent; outline-offset: -2px; }
+  &.panning, &.panning * { cursor: grabbing; }
+  &.hand-mode .world, &.hand-mode .world * { pointer-events: none; }
+  /* Going into a topic or back out both maps are in view for a moment (passage.js). The one left behind lies above and answers to nothing. */
+  &.departing { pointer-events: none; }
+  &[data-room] { cursor: default; background: var(--cell); }
+  /* What is shortened to an instant would still start with every step of a zoom. */
+  &.still .world { &, *, *::before, *::after { transition-property: none !important; } }
+  /* In Safari an HTML element that moves becomes a picture of its own, and with it every scaled one around it, all as large as
+     they are on the sheet: gigabytes on the way to the whole board. There only colours change, and what is inside an SVG. */
+  &.flat .world :not(svg *) { &, &::before, &::after { animation: none !important; transition-property: color, background-color, border-color, stroke !important; will-change: auto !important; } }
+}
+.board-ui { position: absolute; cursor: default; }
+
+/* ── The world ─────────────────────────────────────────── */
+/* How far the view is zoomed out or in (optics.js). Registered as not inherited, and handed down only
+   along the way to what uses it: a zoom restyles that much and leaves the rest alone. */
+@property --o-area { syntax: "<number>"; inherits: false; initial-value: 1; }
+@property --o-far { syntax: "<number>"; inherits: false; initial-value: 0; }
+@property --o-open { syntax: "<number>"; inherits: false; initial-value: 0; }
+@property --o-near { syntax: "<number>"; inherits: false; initial-value: 0; }
+@property --o-meta { syntax: "<number>"; inherits: false; initial-value: 1; }
+@property --o-fine { syntax: "<number>"; inherits: false; initial-value: 1; }
+.world > * { --o-area: inherit; }
+.map-area, .map-content, .map-content > *, .paper-head, .paper-content, .leaf-pill { --o-far: inherit; --o-open: inherit; --o-near: inherit; --o-meta: inherit; --o-fine: inherit; }
+.board-key, .mn-title, .mn-meta, .node-tools, .leaf-pill > * { --o-far: inherit; --o-meta: inherit; }
+.family, .topic-pages, .mnode > .fold { --o-far: inherit; }
+.mn-inside, .node-tools { --o-open: inherit; }
+.medge, .aura, .fibres, .membrane { --o-fine: inherit; }
+.seed-mark { --o-meta: inherit; }
+
+.world, .area, .workspace-depth { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+.world { --pencil: var(--accent); --paper: color-mix(in oklab, var(--accent) 7%, var(--panel)); }
+/* The areas grow against the zoom as a whole, with the gaps between them. --o-unit is one pixel of the screen in here. */
+.area, .workspace-depth { width: 0; height: 0; scale: var(--o-area); }
+.map-content { position: absolute; transform-origin: 0 0; }
+/* Safari can spend seconds painting a map outside the window at the scale of the rooms. A flight gives the framing up before its first frame. */
+.stage[data-framing=landscape] .map-area { display: none; }
+.stage:is([data-framing=map], [data-room]) .area:not(.map-area, .reading), .stage[data-room] .map-area { visibility: hidden; }
+
+/* ── The dyes of the rooms ─────────────────────────────── */
+/* A room has one colour: its sign, its arm, its step in the path above and what is chosen inside. */
+:root { --todo: oklch(.83 .07 168); --sources: oklch(.82 .07 246); --temp: oklch(.84 .08 66); --documents: oklch(.81 .085 296); --on-room: #10121a; }
+:root[data-theme=light] { --todo: oklch(.44 .075 168); --sources: oklch(.44 .095 252); --temp: oklch(.47 .09 56); --documents: oklch(.44 .13 296); --on-room: white; }
+:where(.area, .room-nav [data-key], [data-sign]) { --room: var(--violet); }
+[data-zone=todo], [data-route=todo], [data-sign=todo], [data-room-key=todo], .room-nav [data-key=todo] { --room: var(--todo); }
+[data-zone=sources], [data-route=sources], [data-sign=sources], [data-room-key=sources], .room-nav [data-key=sources] { --room: var(--sources); }
+[data-zone=temp], [data-route=temp], [data-sign=temp], [data-room-key=temp], .room-nav [data-key=temp] { --room: var(--temp); }
+[data-zone=documents], [data-route=documents], [data-sign=documents], [data-room-key=documents], .room-nav [data-key=documents] { --room: var(--documents); }
+.loc-step.room [data-room-key]::before { background: var(--room); }
+.area { --surface-bar: color-mix(in srgb, var(--cell) 96%, var(--text)); }
+.area[data-scroll-zone] {
+  --paper: var(--cell); --quiet: color-mix(in srgb, var(--cell) 45%, var(--sheet)); --hover: color-mix(in srgb, var(--text) 5%, transparent); --surface-line: var(--line); --surface-selection: color-mix(in srgb, var(--room) 12%, transparent);
+  --accent: var(--room); --accent-text: var(--text); --accent-hover: color-mix(in srgb, var(--room) 86%, var(--text)); --accent-line: color-mix(in srgb, var(--room) 48%, transparent); --on-accent: var(--on-room); --gutter: clamp(16px, 1.8vw, 32px); --ease: var(--settle);
+  :is(.library, .board-todos) { --violet: var(--room); }
+}
+
+/* ── The rooms from afar ───────────────────────────────── */
+/* An area has its name above it, like a place on a map. That of the map comes when the map no longer fills the view. */
+.zone { position: absolute; container: zone / inline-size; pointer-events: none;
+  .reading > &, .world:is([data-level=full], [data-level=detail]) .map-area > & { visibility: hidden; }
+  > button { position: absolute; left: 24px; bottom: calc(100% - 36px); display: flex; align-items: center; gap: .52em; width: calc(100% - 48px); font: 600 min(8cqw, 14px * var(--o-unit))/1.1 var(--board); letter-spacing: -.02em; -webkit-text-stroke: .012em; white-space: nowrap; color: var(--text); pointer-events: auto; }
+  > button:hover { color: var(--violet); }
+  span { overflow: hidden; text-overflow: ellipsis; }
+  em { display: none; }
+  svg { flex: none; width: 1em; height: 1em; color: var(--violet); }
+  svg:last-child { width: .86em; height: .86em; margin-left: auto; }
+  [data-key]:not(:hover) > svg:last-child { color: var(--muted); }
+  @container zone (max-width: 1000px) { svg { display: none; } }
+}
+/* A room is a landmark: its engraving in a round hollow, the name beneath it. Its full surface stays mounted, and with it whatever is open and scrolled in there. */
+.stage:not(.arranging) .area:not(.map-area) {
+  &:not(.reading) > :is(.board-todos, .collection, .board-temp) { visibility: hidden; content-visibility: hidden; }
+  .plinth, .zone > [data-key] > :is(small, svg:last-child) { display: none; }
+  .zone > [data-key] { left: 50%; top: 50%; bottom: auto; display: grid; place-items: center; gap: 0; width: var(--diameter); border-radius: 50%; transform: translate(-50%, -50%); font-size: clamp(110px, 21px * var(--o-unit), max(13px * var(--o-unit), 12cqw)); letter-spacing: -.03em; text-align: center; color: var(--text); --diameter: clamp(560px, 144px * var(--o-unit), 80cqw);
+    .stacked & { font-size: clamp(120px, 18px * var(--o-unit), max(11px * var(--o-unit), 16cqw)); --diameter: clamp(480px, 104px * var(--o-unit), 86cqw); --label-gap: calc(8px * var(--o-unit)); }
+    .shallow & { font-size: clamp(12px * var(--o-unit), 16cqw, 15px * var(--o-unit)); --diameter: min(74px * var(--o-unit), 73cqw); --label-gap: calc(5px * var(--o-unit)); }
+    > .room-mark { display: block; width: var(--diameter); height: auto; padding: 12%; border-radius: 50%; color: var(--room); background: var(--sheet);
+      box-shadow: inset 0 0 125px color-mix(in srgb, var(--room) 14%, transparent), 0 0 0 6px color-mix(in srgb, var(--room) 52%, transparent), 0 0 0 48px color-mix(in srgb, var(--room) 5%, transparent), 0 0 370px color-mix(in srgb, var(--room) 22%, transparent), 0 200px 130px -30px var(--cast, #000a);
+      .stage:not(.still) & { transition: scale .25s, background-color .25s; }
+    }
+    .room-etching { display: inline; }
+    > :is(span, em) { position: absolute;
+      /* The arm passes behind a name in the tall arrangement. As on a map only the letters keep clear of it. */
+      .stacked & { -webkit-text-stroke: .34em var(--sheet); paint-order: stroke fill; stroke-linejoin: round; } }
+    > span { inset-block: calc(100% + var(--label-gap, .58em)) auto; transition: opacity var(--d2); }
+    > em { inset-block: calc(100% + 1.86em + var(--label-gap, .89em)) auto; display: block; font-size: .65em; font-style: normal; font-weight: 480; letter-spacing: 0; color: var(--muted); }
+    &:is(:hover, :focus-visible) { color: var(--room); > .room-mark { scale: 1.08; background: color-mix(in srgb, var(--room) 12%, var(--sheet)); } }
+    &:not(:hover, :focus-visible) > em { opacity: 0; pointer-events: none; @media (hover: none) { .stage[data-framing=landscape] & { opacity: 1; } } }
+    .stage[data-framing=landscape] &:focus-visible { outline: calc(2px * var(--o-unit)) solid var(--room); outline-offset: calc(6px * var(--o-unit)); }
+  }
+}
+:root[data-theme=light] .area { --cast: #30205040; }
+/* The upper one of the four has its name on the outside. */
+.stage.stacked:not(.arranging) .area[data-zone=todo], .stage:not(.stacked, .arranging) .area[data-zone=sources] {
+  .zone > [data-key] { > span { inset-block: auto calc(100% + var(--label-gap, .58em)); } > em { inset-block: auto calc(100% + 1.85em + var(--label-gap, .89em)); } }
+}
+/* While the map is read on a phone, the name of the next room does not peek out beneath the switch. */
+.stage.stacked[data-focus=map]:not(.arranging) .world:is([data-level=full], [data-level=detail]) .area:not(.map-area) .zone > [data-key] > span { opacity: 0; }
+.zone > .landmark-grip { left: 0; top: 50%; bottom: auto; justify-content: center; width: calc(28px * var(--o-unit)); height: calc(28px * var(--o-unit)); border-radius: 50%; transform: translate(-100%, -50%); color: var(--room); cursor: grab; opacity: 0;
+  svg { width: calc(15px * var(--o-unit)); height: auto; margin: 0; color: inherit; }
+  .zone:is(:hover, :focus-within) > & { opacity: 1; }
+  .arranging & { display: none; }
+}
+
+/* ── Arranging ─────────────────────────────────────────── */
+/* Now a room shows its surface, in a raised frame that joins the name to the content. */
+.arranging .zone { pointer-events: auto;
+  > button { bottom: calc(100% - 81px); font-size: min(128px, 8cqw, max(30px, 19px * var(--o-unit))); }
+  svg:last-child { display: none; }
+  .room-mark { width: 1.34em; height: 1.34em; color: var(--room); }
+  small { font-size: .72em; font-weight: 500; font-variant-numeric: tabular-nums; letter-spacing: 0; color: var(--muted); }
+}
+.arranging .area[data-scroll-zone] {
+  .zone { isolation: isolate; --bead: min(1px * var(--o-unit), 12px); --cap-height: min(151px, 12px * var(--o-unit));
+    &::before, .plinth { content: ""; position: absolute; inset: calc(-1 * var(--cap-height)) -31px -28px; border-radius: calc(65px + 9 * var(--bead)); pointer-events: none; }
+    &::before { background: color-mix(in srgb, var(--room) 8%, var(--cell)); box-shadow: inset 0 var(--bead) 0 color-mix(in srgb, var(--room) 45%, transparent), 0 0 0 var(--bead) color-mix(in srgb, var(--room) 24%, var(--sheet)), 0 59.2px 0 color-mix(in srgb, var(--room) 24%, var(--sheet)); }
+    .plinth { z-index: -1; box-shadow: 0 128px 90px -24px #000d, 0 160px 210px -35px color-mix(in srgb, var(--room) 19%, transparent); :root[data-theme=light] & { box-shadow: 0 125px 145px -36px #27244052; } }
+    > button { left: 68px; top: calc((132px - var(--cap-height)) / 2); bottom: auto; width: calc(100% - 136px); transform: translateY(-50%); font-size: min(160px, var(--label-limit, 8cqw), max(30px, 17px * var(--o-unit)));
+      @container zone (max-width: 1850px) { left: 3cqw; width: 94cqw; } }
+  }
+  &:hover .zone > button { color: var(--room); }
+  &[data-zone=documents] .zone > button { --label-limit: 5.65cqw; @container zone (max-width: 1850px) { --label-limit: 6.35cqw; } }
+  &:is([data-zone=documents], [data-zone=temp]) .zone small { @container zone (max-width: 1850px) { display: none; } }
+}
+/* Each area lies under a grip of its size. The outline stays outside the name, at the farthest zoom as well. */
+.arrange-grip { position: absolute; z-index: 4; border-radius: calc(14px * var(--o-unit)); cursor: grab; touch-action: none;
+  &::before { content: ""; position: absolute; inset: max(-92px, -9px * var(--o-unit)); border: calc(1.5px * var(--o-unit)) dashed color-mix(in srgb, var(--violet) 72%, transparent); border-radius: inherit; pointer-events: none; }
+  &:is(:hover, :focus-visible) { background: color-mix(in srgb, var(--violet) 14%, transparent); &::before { border-style: solid; border-color: var(--violet); } }
+  &:focus-visible { outline: calc(3px * var(--o-unit)) solid var(--violet); outline-offset: calc(3px * var(--o-unit)); }
+  .moving & { cursor: grabbing; }
+}
+.size-grip { position: absolute; z-index: 5; display: grid; place-items: center; width: 30px; height: 30px; translate: -50% -50%; scale: var(--o-unit); border-radius: 8px; color: var(--on-accent); background: var(--accent); cursor: nwse-resize; touch-action: none;
+  &[hidden] { display: none; }
+  &:is(:hover, :focus-visible) { background: var(--accent-hover); }
+}
+.arrange-bar { z-index: 6; left: 50%; bottom: 12px; translate: -50% 0; display: flex; align-items: center; gap: 8px; padding: 5px; border: 1px solid var(--dock-rim); border-radius: 14px; white-space: nowrap; background: var(--cell);
+  button { display: flex; align-items: center; gap: 7px; height: 36px; padding: 0 12px; border-radius: 9px; font-size: 14px; &:hover { background: var(--hover); } }
+  .arrange-done { border-color: var(--violet); }
+}
+
+/* ── The surfaces of the rooms ─────────────────────────── */
+/* The inside is laid out at the size it is read at and then scaled as a whole. CSS zoom would shift the thresholds of container queries in Firefox. */
+.collection, .board-todos, .board-temp { position: absolute; }
+.collection { translate: -50% -50%; outline: none; }
+.board-todos, .board-temp, .library { overflow: hidden; text-align: left; color: var(--text); background: var(--cell); cursor: default; }
+.library, .task-surface { position: absolute; left: 0; top: 0; display: flex; flex-direction: column; width: calc(100% / var(--reading-scale)); height: calc(100% / var(--reading-scale)); transform: scale(var(--reading-scale)); transform-origin: 0 0; }
+.library { border-radius: 17px; --reading-scale: clamp(.8, var(--o-unit), var(--max-reading)); [data-section=sources] > & { --reading-scale: min(var(--o-unit), var(--source-scale)); } }
+.board-todos, .board-temp { z-index: 3; border-radius: calc(17px * var(--reading-scale)); --reading-scale: clamp(1, .94 * var(--o-unit), var(--max-reading)); }
+.board-todos { display: flex; flex-direction: column; height: var(--tall); .area:not([data-scroll-zone]) > & { --reading-scale: 1; } }
+.board-todos, .library { box-shadow: 0 12px 32px -17px #0006, 0 0 0 1px var(--dock-rim); }
+/* While somebody reads, a surface takes the window inside the place it has on the sheet. */
+.reading {
+  > :is(.collection, .board-todos, .board-temp) { max-width: calc(var(--read-width) * var(--o-unit)); max-height: calc(var(--read-height) * var(--o-unit)); }
+  > :is(.board-todos, .board-temp) { margin: max(0px, (var(--tall) - var(--read-height) * var(--o-unit)) / 2) 0 0 max(0px, (var(--wide) - var(--read-width) * var(--o-unit)) / 2); }
+  > .board-temp { border-radius: 0; }
+  :is(.library, .board-todos, .board-temp) { --reading-scale: var(--o-unit); .stage[data-room] & { border-radius: 0; box-shadow: none; } }
+}
+.arranging .area:not(.reading) {
+  :is(.library, .board-todos) { box-shadow: 0 0 0 calc(1px * var(--o-unit) / var(--reading-scale)) var(--line); }
+  &[data-scroll-zone] :is(.library, .board-todos, .board-temp) { border-radius: calc(min(10px * var(--o-unit), 90px) / var(--reading-scale)); }
+  .board-temp { outline: calc(1.5px * var(--o-unit) / var(--reading-scale)) dashed color-mix(in srgb, var(--room) 55%, transparent); }
+}
+/* Web sources: a small picture over the sign of a link (core/previews.js). */
+.src-thumb { position: relative; flex: none; display: grid; place-items: center; width: 22px; height: 22px; color: var(--k);
+  img { position: absolute; inset: 0; width: 22px; height: 22px; object-fit: cover; border-radius: 5px; box-shadow: 0 0 0 1px var(--line-3); opacity: 0; transition: opacity .2s; }
+  &.loaded { img { opacity: 1; } > .i { visibility: hidden; } }
+}
+
+/* The way between the open room and the others: a line above it, or, where there is width for it, one line of names in front of its tools. They stay where they are, whichever is open. */
+.room-nav { display: none; }
+.stage[data-room] .room-nav { z-index: 6; inset: 0 0 auto; display: flex; align-items: center; gap: 8px; height: calc(100% - var(--read-height)); padding: 0 clamp(8px, 1.8vw, 32px); border-bottom: 1px solid transparent; color: var(--muted); background: var(--sheet); container: rooms / inline-size;
+  div { display: flex; align-items: center; gap: 3px; margin-left: auto; }
+  button { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px 0 4px; border-radius: 7px; font-size: 13px; font-weight: 520; white-space: nowrap; &:hover { color: var(--text); background: var(--hover); } }
+  [data-key] { position: relative; padding-left: 10px; font: 600 17px/1.5 var(--board); letter-spacing: -.02em;
+    &::after { content: ""; position: absolute; inset: auto 10px -8px; height: 2px; border-radius: 1px; background: var(--room); scale: 0 1; transition: scale .24s cubic-bezier(.2, .8, .2, 1); }
+    &[aria-current=true] { color: var(--room); background: none; &::after { scale: 1; } }
+  }
+  svg { flex: none; }
+  kbd { padding: 2px 3px; font-size: 11px; line-height: 1.2; color: var(--muted); }
+  small, .room-sign { display: none; }
+  @container rooms (max-width: 970px) { div button:not([aria-current=true]) span { display: none; } }
+  @container rooms (max-width: 530px) {
+    > button :is(span, kbd) { display: none; }
+    button { padding: 0 7px 0 4px; }
+    [data-key] { padding-left: 7px; }
+    div, [aria-current=true] { min-width: 0; }
+    [aria-current=true] span { overflow: hidden; text-overflow: ellipsis; }
+  }
+  .roomy & { right: auto; gap: 0; height: 72px; max-width: calc(100% - var(--tools, 380px)); padding: 0 0 0 14px; border: 0; background: none; container: none;
+    div { gap: 0; margin: 0; }
+    button { gap: 6px; height: 36px; padding: 0 clamp(8.06px, .7384cqw, 10.4px); }
+    > button, [data-key=map] { justify-content: center; width: 36px; padding: 0; }
+    > button :is(span, kbd), [data-key=map] span, [data-key]:not([data-key=map]) > svg, [data-key]::after { display: none; }
+    [data-key]:not([data-key=map]):hover { background: none; }
+    [aria-current=true] { color: var(--text); small { color: var(--room); } }
+    small { display: block; translate: 0 -.32em; font-size: 12px; font-weight: 500; font-variant-numeric: tabular-nums; letter-spacing: 0; color: var(--muted); }
+    .room-sign { display: grid; width: 44px; height: 44px; margin: 0 6px 0 10px; i { grid-area: 1 / 1; opacity: 0; } .room-mark { width: 44px; height: 44px; } }
+  }
+}
+.stage { &[data-room=todo] [data-sign=todo], &[data-room=sources] [data-sign=sources], &[data-room=temp] [data-sign=temp], &[data-room=documents] [data-sign=documents] { opacity: 1 !important; } }
+
+/* ── The middle between the rooms ──────────────────────── */
+/* The recess stays in the plane of the board. The seed and the arms move together behind the landmarks, which stand still. */
+.workspace-depth { pointer-events: none;
+  /* One layer while the camera moves, drawn in full detail on arrival. */
+  .stage[data-framing=""] & { will-change: transform; }
+  .stage:is([data-room], [data-framing=map], .moving, .arranging, .remote-hub) & { display: none; }
+}
+.workspace-origin, .depth-plane { position: absolute; width: 0; height: 0; }
+.shaft { position: absolute; left: -740px; top: -740px; width: 1480px; height: 1480px; border-radius: 50%; background: color-mix(in srgb, var(--pencil) 6%, var(--sheet)); box-shadow: inset 0 130px 160px color-mix(in srgb, var(--pencil) 20%, transparent), 0 0 0 10px color-mix(in srgb, var(--pencil) 38%, transparent);
+  svg { fill: none; stroke: var(--pencil); stroke-width: 5; }
+  :is(.stacked, .shallow) & { scale: .65; }
+}
+.depth-plane { translate: var(--look-x, 0px) var(--look-y, 0px); .stage:not(.still)[data-framing=landscape] & { transition: translate .24s ease-out; } }
+.seed { position: absolute; left: -210px; top: -210px; width: 420px; height: 420px; border-radius: 50%; color: var(--pencil); background: radial-gradient(circle, currentColor 10%, var(--paper) 13%); box-shadow: inset 0 0 0 16px currentColor, 0 30px 60px color-mix(in srgb, currentColor 26%, transparent);
+  .membrane { width: 140%; height: 140%; opacity: .88; }
+  .stacked & { scale: .75; }
+}
+.covered :is(.shaft, .seed) { display: none; }
+
+/* ── Threads ───────────────────────────────────────────── */
+/* One silk thread to every card, strong where it leaves the core and fine where it turns into the hem. The sheath is its
+   body, the nerve the light along its back, the aura the warmth around it when somebody comes near. */
+.medges { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; pointer-events: none; }
+.medge { color: color-mix(in oklab, var(--branch) 80%, var(--sheet)); fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; --gleam: color-mix(in oklab, var(--branch) 40%, white);
+  :root[data-theme=light] & { --gleam: color-mix(in oklab, var(--branch) 52%, white); }
+  &.twig { color: color-mix(in oklab, var(--branch) 62%, var(--sheet)); }
+  &:is(.near, .lit) { color: var(--branch); }
+  .rising-arm & { color: var(--room); }
+}
+/* The body keeps its shape at every zoom. Only its seam grows towards the farthest view, where a single thread would be lost. */
+.fibres { stroke-width: calc(2.7px - 2.4px * var(--o-fine)); .rising-arm & { stroke-width: 1.2px; } }
+.sheath, .leaflet { fill: currentColor; }
+/* It is spun from the core and takes on its own dye on the way out. */
+.fibres > .root { stroke: none; }
+.root-core, .root-own { stop-color: var(--pencil); }
+.root-own { stop-opacity: 0; }
+.ply { stroke-width: .9px; opacity: .4; }
+.shoot { stroke-width: 1.15px; opacity: .72; }
+.leaflet { stroke: none; opacity: .6; }
+.nerve { stroke: var(--gleam); stroke-width: .8px; opacity: .5; .twig & { opacity: .3; } .rising-arm & { stroke-width: 1.4px; opacity: .6; } }
+.aura { stroke-width: calc(20px - 8px * var(--o-fine)); opacity: .035; transition: opacity var(--d2) var(--settle);
+  .near > & { opacity: .13; transition-duration: var(--d1); }
+  .lit > & { opacity: .2; }
+  /* Only the thread in hand has a soft halo, and only at rest. */
+  .stage:not(.wheel-zoom, .panning) :is(.near, .lit) > & { filter: blur(5px); }
+  .rising-arm & { stroke-width: 13px; opacity: .07; }
+}
+.signal, .spark { opacity: 0; stroke: var(--gleam); stroke-width: 2.8px; stroke-dasharray: 10 100; }
+/* Along a thread that ends in candlelight a small light keeps wandering, now and then. */
+.spark { stroke-width: 3.6px; stroke-dasharray: .6 100; .candlelit > & { stroke: var(--candle-glow); } }
+.echo { opacity: 0; transform-box: fill-box; transform-origin: center; .candlelit > & { fill: var(--candle-glow); stroke: none; } }
+.medge:not(.candlelit, .rising-arm *) > :is(.spark, .echo), .lights-off .rising-arm :is(.spark, .echo), .still :is(.spark, .echo, .signal, .lens) { display: none; }
+
+/* ── The core ──────────────────────────────────────────── */
+/* The calm heart of the map: a disc of the same cloth in a recess of the sheet, wound with a few fine threads. */
+.nucleus { position: absolute; scale: calc(1 + (var(--k-core) - 1) * var(--o-far));
+  .paper-head { height: var(--header); padding: 0 14px; border-radius: 50%; text-align: center; background: radial-gradient(circle at 50% 6%, var(--crown), var(--paper) 78%); box-shadow: var(--lift), var(--edge), inset 0 0 0 1px color-mix(in oklab, var(--pencil) 30%, transparent); --crown: color-mix(in oklab, var(--pencil) 13%, var(--paper));
+    /* The housing stands still, the disc follows the pointer a little (living.js). */
+    transform: translate(calc(var(--eye-x, 0px) * 1.85 / 12), calc(var(--eye-y, 0px) * 1.85 / 12)) scale(calc(1 - 1.85 / 12));
+    .stage:not(.still) & { @media (hover: hover) { transition: transform var(--d2) var(--settle); } }
+    :root[data-theme=light] & { --crown: var(--raised); }
+    &::before { content: ""; position: absolute; inset: -58px; border-radius: 50%; pointer-events: none; background: radial-gradient(closest-side, transparent 62.5%, color-mix(in oklab, var(--pencil) 13%, transparent) 64%, color-mix(in oklab, var(--pencil) 4%, transparent) 81%, transparent); }
+  }
+  .paper-content { flex: 1; isolation: isolate; }
+  .mn-title { font-size: var(--size, 20px); -webkit-line-clamp: 3; hyphens: auto; transform-origin: center; --full: var(--k-core); }
+  .mn-meta { justify-content: center; margin-top: 7px; color: var(--soft); }
+  .node-tools { position: absolute; bottom: 21px; left: 50%; transform: translateX(-50%); button { color: var(--soft); &:hover { color: var(--text); background: color-mix(in oklab, var(--pencil) 18%, transparent); } } }
+  .ripple { background: none; box-shadow: 0 0 34px color-mix(in oklab, var(--pencil) 55%, transparent); }
+}
+/* A topic at the centre is a core of its own cloth. */
+.topic-core { --pencil: var(--branch); --paper: color-mix(in oklab, var(--branch) 5%, var(--tone-wash)); }
+/* Years of growth, no more than a hint. */
+.horizon { position: absolute; inset: -50%; width: 200%; height: 200%; overflow: visible; transform: rotate(-9deg); fill: none; stroke-linecap: round; pointer-events: none; }
+.ring { stroke: var(--pencil); stroke-width: 1px; opacity: .13; &.far { opacity: .065; } }
+.membrane { position: absolute; left: 50%; top: 50%; width: 300px; height: 300px; overflow: visible; transform: translate(-50%, -50%); stroke-width: calc(1.75px - .75px * var(--o-fine)); color: var(--pencil); pointer-events: none; }
+.tide { transform-box: view-box; transform-origin: 150px 150px; }
+/* The light that follows the pointer under its skin. */
+.lens { position: absolute; inset: 0; overflow: hidden; border-radius: 50%; opacity: .24; pointer-events: none;
+  i { position: absolute; inset: 0; opacity: 0; transition: transform .32s ease-out, opacity .45s; background: radial-gradient(circle, color-mix(in oklab, var(--pencil) 80%, transparent), transparent 60%); } }
+.seed-mark { position: absolute; top: 22px; left: 50%; transform: translateX(-50%); color: var(--pencil); fill: currentColor; opacity: var(--o-meta); pointer-events: none; .world:is([data-level=outline], [data-level=compact]) & { display: none; } }
+
+/* ── Cards ─────────────────────────────────────────────── */
+/* A card is a piece of silk that grows outwards from the edge its thread arrives at. The layout says how large each kind of
+   node may get, and the measured title how far it can grow in there, so nothing is ever laid out or broken anew. */
+.folded { position: absolute; width: calc(260px + var(--widen) * var(--o-far)); height: calc(var(--header) + var(--inside) * var(--o-open)); scale: calc(1 + (var(--k-topic) - 1) * var(--o-far)); translate: 0 calc(var(--inside) * var(--o-open) / -2); transform-origin: left center;
+  &.west { translate: calc(-1 * var(--widen) * var(--o-far)) calc(var(--inside) * var(--o-open) / -2); transform-origin: right center; }
+  .paper-head { height: 100%; padding: 0 32px; isolation: isolate; transform-origin: left center; transition: scale var(--d2) var(--spring); }
+  .paper-content { position: relative; z-index: 1; flex: none; width: 196px; }
+  .mn-title { --full: var(--k-topic); }
+  /* Generous where the title is the only way in. */
+  &:not(:has(> .fold)) .board-key { min-height: 44px; }
+}
+.paper-head { position: relative; display: flex; align-items: center; gap: 2px; color: var(--text); .west > & { flex-direction: row-reverse; text-align: right; transform-origin: right center; } }
+.paper-content { min-width: 0; .board-key { display: block; width: 100%; } }
+.board-key[draggable=true]:active { cursor: grabbing; }
+.mn-title, .leaf-pill .board-key, .passing-title > div { font-family: var(--board); -webkit-text-stroke: .012em; line-height: 1.2; text-wrap: balance; }
+/* The clamp cuts at the box: there is room for descenders. */
+.mn-title, .leaf-pill .board-key { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; margin-bottom: -.07em; padding-bottom: .07em; font-weight: 600; transform-origin: left center;
+  scale: calc((1 + (var(--cap, 1) - 1) * var(--o-far)) / (1 + (var(--full) - 1) * var(--o-far))); translate: 0 calc(var(--drop, 0px) * (1 - var(--o-meta))); }
+.mn-title { font-size: var(--size, 17px); letter-spacing: -.02em; hyphens: manual; .west & { margin-left: auto; transform-origin: right center; } }
+/* The counts give way below the growing title while they fade. What waits to be looked at is said first and never cut off. */
+.mn-meta { display: flex; align-items: center; gap: 4px; margin-top: 4px; font-size: 12px; line-height: 16px; font-weight: 490; white-space: nowrap; color: var(--muted); opacity: var(--o-meta); translate: 0 calc(var(--drop, 0px) * (1 - var(--o-meta)) + var(--rise, 0px) * var(--o-far));
+  &:empty { display: none; }
+  > span { overflow: hidden; text-overflow: ellipsis; }
+  > .waiting { font-weight: 600; color: var(--candle); ~ span::before { content: "· "; } }
+  > .unseen { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--candle-glow); }
+  .west & { justify-content: flex-end; }
+  .candlelit & { flex-wrap: wrap; height: 16px; overflow: hidden; > span { flex: none; max-width: 100%; } }
+}
+/* A line of what lies inside becomes legible once the opening fits it. */
+.mn-inside { display: block; height: calc(var(--inside) * var(--o-open)); padding-top: 5px; overflow: hidden; font-size: 12px; line-height: 15px; color: color-mix(in srgb, var(--branch) 35%, var(--muted)); opacity: clamp(0, (var(--o-open) - .65) * 3, 1);
+  > span { display: none; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; text-wrap: balance; .show-inside & { display: -webkit-box; } }
+}
+/* Where thread and silk meet. Nothing to see, but the light arrives here: a soft glow, not a ring. */
+.synapse { position: absolute; left: -5px; width: 10px; height: 10px; border-radius: 50%; .west & { left: auto; right: -5px; } }
+.ripple { position: absolute; inset: 0; border-radius: 50%; opacity: 0; pointer-events: none; background: radial-gradient(closest-side, var(--branch), transparent); }
+/* The number of twigs: exact, quiet, sewn into the far end of the card. */
+.mnode > .fold { position: absolute; z-index: 2; top: 50%; right: 0; display: grid; place-items: center; width: 38px; height: 44px; margin-top: -22px; border-radius: 22px; scale: calc(1 + .6 * var(--o-far)); transform-origin: right center; font: 600 15px/1 var(--board); font-variant-numeric: tabular-nums; color: var(--tone-ink); transition: color var(--d1), translate var(--d2) var(--spring);
+  &:is(:hover, :focus-visible) { color: var(--text); }
+  .near > & { translate: 5px 0; }
+  &.west { left: 0; right: auto; transform-origin: left center; .near > & { translate: -5px 0; } }
+}
+/* Its pearls, one for each twig, string themselves along the hem when somebody comes near. */
+.buds { position: absolute; inset: 0 0 0 -3px; margin: auto; width: 44px; height: 44px; color: var(--branch); fill: currentColor; pointer-events: none;
+  .west & { left: 0; right: -3px; transform: scaleX(-1); }
+  circle { opacity: 0; transform: translateX(-7px) scale(.3); transform-box: fill-box; transform-origin: center; transition: opacity var(--d1), transform var(--d2) var(--spring); :is(.near, .spot) > .fold & { opacity: .85; transform: none; transition-delay: calc(var(--i) * 22ms); } }
+}
+
+/* ── Entries ───────────────────────────────────────────── */
+/* Smaller pieces of the same silk. From close by the line of an entry opens into its preview card: the box grows with the zoom and then changes what it shows, so there is never half of each. */
+.mleaf { position: absolute; color: var(--text); transform-origin: left center; transition: scale var(--d2) var(--spring); &.west { transform-origin: right center; } }
+.leaf-pill { position: absolute; inset-inline: 0; top: calc(50% - 28px - 30px * var(--o-near)); display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-content: center; align-items: center; column-gap: 9px; height: calc(56px + 60px * var(--o-near)); padding: 0 8px 0 25px; isolation: isolate; scale: calc(1 + (var(--k-leaf) - 1) * var(--o-far)); transform-origin: left center; color: var(--soft);
+  .west > & { padding: 0 10px 0 17px; transform-origin: right center; }
+  > * { transition: opacity .2s ease; }
+  > :not(.petal, .wick) { position: relative; grid-row: 1 / 3; }
+  > .i { color: var(--k); }
+  > .src-thumb, .src-thumb img { width: 30px; height: 30px; }
+  .src-thumb img { border-radius: 7px; }
+  > .board-key { grid-column: 2; font-size: 14.5px; color: var(--text); text-align: left; --full: var(--k-leaf); }
+  &:has(.src-domain) > .board-key { grid-row: 1; }
+  > .src-domain { grid-area: 2 / 2; transition: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; line-height: 15px; color: color-mix(in oklab, var(--soft) 65%, var(--muted)); }
+  > [data-act=item-menu] { grid-column: 3; margin-left: -6px; }
+  > :is(.src-domain, [data-act=item-menu]) { opacity: var(--o-meta); }
+  .world[data-level=detail] & { pointer-events: none; > * { opacity: 0; } }
+  .world:is([data-level=outline], [data-level=compact]) & [data-act=item-menu] { pointer-events: none; }
+  @media (hover: hover) { .mleaf:not(:hover, :focus-within, .selected) > & > [data-act=item-menu] { opacity: 0; } }
+}
+.leaf-card { position: absolute; inset: 0; display: flex; align-items: stretch; gap: 12px; padding: 11px; border-radius: 24px; text-align: left; background: var(--panel); box-shadow: var(--rest), var(--edge), 0 0 0 1px var(--line); opacity: 0; pointer-events: none; transition: opacity .26s ease, box-shadow var(--d2) var(--settle);
+  :is(.near, .spot, .selected) > & { box-shadow: var(--lift), var(--edge), 0 0 0 1px var(--line-2); }
+  /* It stays in the page for what is still loaded into it, but takes no part in the layout before. */
+  .world:not([data-level=detail]) & { content-visibility: hidden; }
+  .world[data-level=detail] & { opacity: 1; pointer-events: auto; }
+  .world[data-level=detail] :focus-within > & { outline: 3px solid var(--violet); }
+  .src-thumb { width: 124px; height: 94px; border-radius: 13px; background: var(--tone-wash); img { width: 100%; height: 100%; border-radius: 13px; box-shadow: none; } }
+}
+.leaf-text { flex: 1; display: flex; flex-direction: column; gap: 2px; min-width: 0;
+  > * { overflow: hidden; }
+  b, .leaf-desc { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+  b { font: 600 15px/18px var(--board); color: var(--text); }
+  small { text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--tone-ink); }
+  :is(b, small) { flex-shrink: 0; }
+  .leaf-desc { font-size: 12px; line-height: 16px; color: var(--muted); }
+}
+
+/* ── Silk, light and shadow ────────────────────────────── */
+/* Every node continues its thread into the outline of its family. Only this artwork mirrors, never a word or something to press. */
+.family, .petal { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; color: var(--branch); stroke-width: calc(1px + .8px * var(--o-far)); .west & { transform: scaleX(-1); } }
+/* Violet marks what is chosen, and the silhouette itself is the mark of the keyboard. */
+.husk { fill: var(--tone-wash); stroke: color-mix(in oklab, var(--branch) 24%, transparent); transition: stroke var(--d1);
+  :root[data-theme=light] & { stroke: color-mix(in oklab, var(--branch) 20%, transparent); }
+  :is(.mleaf.selected, .mnode.spot) & { stroke: color-mix(in oklab, var(--accent) 70%, transparent); }
+  :is(.mleaf, .folded):has(.board-key:focus-visible) & { stroke: var(--accent); stroke-width: 2px; }
+}
+.board-key:focus-visible { outline-offset: -3px; border-radius: 6px; :is(.folded, .leaf-pill) & { outline-color: transparent; } }
+/* Light from above falls into the folds. All cards share it. */
+.silk-light, .silk-calm { stop-color: #fff1e0; stop-opacity: .07; }
+.silk-calm { stop-opacity: .012; }
+.silk-shade { stop-color: #000; stop-opacity: .13; }
+:root[data-theme=light] { .silk-light, .silk-calm, .silk-shade { stop-color: #fff; stop-opacity: .85; } .silk-calm { stop-opacity: .42; } .silk-shade { stop-opacity: 0; } }
+.candle-near, .candle-far, .candle-out { stop-color: var(--candle-glow); stop-opacity: .3; }
+.candle-far { stop-opacity: .08; }
+.candle-out { stop-opacity: 0; }
+.hem { fill: color-mix(in oklab, var(--branch) 80%, var(--sheet)); .petal & { fill: color-mix(in oklab, var(--branch) 62%, var(--sheet)); } .candlelit & { fill: color-mix(in oklab, var(--candle-glow) 55%, var(--branch)); } }
+/* The shadow tells how high a card lies above the sheet: at rest, or lifted towards the hand that comes near. */
+.folded > .paper-head, .leaf-pill {
+  &::before, &::after { content: ""; position: absolute; z-index: -1; inset: 5px 5px 4px 13%; border-radius: 36px; box-shadow: var(--rest); pointer-events: none; }
+  .west > &::before, .west > &::after { inset: 5px 13% 4px 5px; }
+  &::after { box-shadow: var(--lift); opacity: 0; transition: opacity var(--d2) var(--settle); }
+  :is(.near, .spot) > &::after { opacity: 1; }
+}
+/* The thread is the wick. Where an AI has left something nobody has looked at, its end burns, and the light shines through the silk. */
+.wick { position: absolute; .flame { position: absolute; left: 50%; bottom: 3px; width: 12px; height: 20px; margin-left: -6px; } }
+.unseen.wick { z-index: 1; left: 1px; top: 50%; width: 0; height: 0; .west & { left: auto; right: 1px; } }
+.halo { position: absolute; z-index: -1; left: -84px; top: 50%; width: 230px; height: 168px; margin-top: -88px; pointer-events: none; --warm: 27%;
+  background: radial-gradient(closest-side, color-mix(in oklab, var(--candle-glow) var(--warm), transparent), color-mix(in oklab, var(--candle-glow) calc(var(--warm) * .42), transparent) 42%, color-mix(in oklab, var(--candle-glow) calc(var(--warm) * .1), transparent) 74%, transparent);
+  :root[data-theme=light] & { --warm: 19%; }
+  .west & { left: auto; right: -84px; }
+}
+
+/* ── Under the hand ────────────────────────────────────── */
+/* A card comes towards whoever approaches it, gives way under the finger and settles again. It turns about the joint, so the thread never comes off. On the way out of a topic it is still being carried. */
+@media (pointer: coarse) { :root:not([data-public]) .stage { --contact-scale: none; } }
+.stage:not(.passing), .stage.departing { .folded.near > .paper-head, .mleaf.near { scale: var(--contact-scale, 1.022); } }
+.stage { .folded:has(.board-key:active, .fold:active) > .paper-head, .mleaf:has(.board-key:active, .leaf-card:active) { scale: var(--contact-scale, .975); transition-duration: 70ms; } }
+.node-tools { display: flex; flex: none; gap: 1px; .world[data-level=outline] & { display: none; } }
+.node-tools button, .leaf-pill > [data-act=item-menu] { flex: none; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; color: var(--muted); transition: background-color var(--d1), color var(--d1), scale var(--d2) var(--spring);
+  .leaf-pill > & { transition: none; }
+  &:hover { color: var(--text); background: var(--hover); }
+  &:active { scale: .9; transition-duration: 70ms; }
+}
+.folded [data-act=add-menu]:not(:hover) { color: var(--tone-ink); }
+/* Quiet until the pointer or the keyboard reaches a node. */
+@media (hover: hover) and (pointer: fine) {
+  .node-tools { transition: opacity var(--d1), translate var(--d2) var(--settle); }
+  .mnode:is(:hover, :focus-within) { z-index: 2; }
+  .mnode:not(:hover, :focus-within) .node-tools:not(:has(.pulling)) { opacity: 0; pointer-events: none; }
+  .folded { .node-tools { position: absolute; z-index: 2; top: -24px; right: 20px; padding: 3px; border-radius: 20px; background: var(--raised); box-shadow: var(--rest), var(--edge), 0 0 0 1px var(--line); }
+    &.west .node-tools { left: 20px; right: auto; }
+    &:not(:hover, :focus-within) .node-tools { translate: 0 6px; }
+  }
+}
+/* Under a finger they stand beside the counts, not beside the title, which needs the whole width to grow. */
+@media (hover: none), (pointer: coarse) {
+  .node-tools [data-act=quick-note], .world[data-level=compact] .folded .node-tools { display: none; }
+  .folded { .node-tools { position: absolute; z-index: 2; right: 18px; bottom: calc(4px + var(--inside) * var(--o-open)); opacity: var(--o-meta); button { width: 26px; height: 26px; } } .mn-meta { padding-right: 46px; }
+    &.west { .node-tools { left: 18px; right: auto; } .mn-meta { padding: 0 0 0 46px; } }
+  }
+}
+/* What is dragged onto a node falls into it, or before or after it. */
+.mnode:is(.receiving, [data-drop=inside]), .mleaf[data-drop=inside] { outline: 3px solid var(--accent); outline-offset: 4px; }
+.mleaf[data-drop=inside] { border-radius: 26px; }
+.mnode:is([data-drop=before], [data-drop=after])::after { content: ""; position: absolute; top: -12px; left: 0; width: 100%; height: 3px; background: var(--accent); }
+.mnode[data-drop=after]::after { top: auto; bottom: -12px; }
+.mleaf[data-drop=before] .leaf-pill { box-shadow: 0 -3px 0 var(--accent); }
+.mleaf[data-drop=after] .leaf-pill { box-shadow: 0 3px 0 var(--accent); }
+.paper-head.linked { outline: 2px dashed var(--accent); outline-offset: -2px; }
+/* A new branch, pulled out of the plus (sprout.js). */
+.sprouting, .sprouting .pulling { cursor: crosshair; }
+.sprout { position: absolute; z-index: 4; inset: 0; pointer-events: none;
+  svg { stroke-linecap: round; filter: drop-shadow(0 0 6px currentColor); }
+  .light { stroke: white; stroke-dasharray: 11 100; :is(.blocked, .still) & { display: none; } .stage:not(.still) & { animation: grow-tip .8s linear infinite; } }
+  span { position: absolute; transform: translateX(-50%); padding: 5px 12px; border: 1px solid currentColor; border-radius: 20px; font-size: 12px; font-weight: 550; white-space: nowrap; background: var(--cell); }
+  &.blocked { color: var(--muted) !important; path:first-child { stroke-dasharray: 4 6; } }
+}
+
+/* ── Pages, the first steps and the switch ─────────────── */
+.topic-pages { position: absolute; z-index: 1; top: calc(100% + 3px); left: 50%; display: flex; align-items: center; justify-content: center; gap: 4px; border-radius: 18px; transform: translateX(-50%); transform-origin: center top; font-size: 12px; white-space: nowrap; color: var(--muted); background: var(--raised); box-shadow: var(--rest), var(--edge);
+  &:not(.mobile-pages) { scale: calc(1 + .5 * var(--o-far)); }
+  button { display: flex; align-items: center; justify-content: center; width: 26px; min-width: 32px; height: 32px; border-radius: 18px; color: var(--tone-ink); @media (hover: hover) { &:hover { background: var(--hover); } } &:disabled { opacity: .35; } }
+  .page-jump { width: auto; padding: 0 5px; font-variant-numeric: tabular-nums; }
+  /* On a phone they stay in reach at the foot of the window. */
+  &.mobile-pages { transform-origin: center; top: auto; bottom: 12px; font-size: 14px; color: var(--text); background: var(--dock); box-shadow: var(--shadow), var(--edge); --tone-ink: var(--violet); button { min-width: 40px; height: 36px; }
+    .stage:not([data-focus=map]) &, .stage[data-framing=board] &, .stage[data-at-limit=true]:not([data-framing=map]):has(.area:not(.map-area)) & { display: none; }
+    .stage[data-room] & { visibility: hidden; } }
+}
+.first-branch { position: absolute; top: 138px; left: -140px; display: grid; justify-items: center; gap: 8px; width: 280px; font-size: 13px; color: var(--muted); .btn { min-height: 40px; } .portrait & { gap: 4px; } }
+.first-more { display: flex; justify-content: center; gap: 4px; white-space: nowrap; }
+.connect-start { display: flex; align-items: center; gap: 6px; padding: 4px 10px; &:hover { text-decoration: underline; } }
+.space-switch { z-index: 5; left: 50%; bottom: 16px; transform: translateX(-50%); display: flex; gap: 2px; padding: 4px; border-radius: 24px; background: var(--dock); box-shadow: var(--shadow), var(--edge), 0 0 0 1px var(--dock-rim);
+  .stage:is(.arranging, [data-room]) > & { display: none; }
+  button { position: relative; isolation: isolate; display: flex; align-items: center; justify-content: center; gap: 8px; height: 34px; padding: 0 14px; border-radius: 20px; font-size: 13px; font-weight: 550; white-space: nowrap; color: var(--muted); transition: color var(--d1), scale var(--d2) var(--spring);
+    &:is(:hover, [aria-pressed=true]) { color: var(--text); }
+    &:active { scale: .97; transition-duration: 70ms; }
+    &[aria-pressed=true] svg { color: var(--violet); }
+    /* The thumb leaves one half towards the other and arrives there from the same side: it seems to slide. */
+    &::before { content: ""; position: absolute; z-index: -1; inset: 0; border-radius: inherit; background: color-mix(in oklab, var(--accent) 11%, transparent); clip-path: inset(0 0 0 100% round 20px); transition: clip-path var(--d2) var(--settle); }
+    &:last-child::before { clip-path: inset(0 100% 0 0 round 20px); }
+    &[aria-pressed=true]::before { clip-path: inset(0 round 20px); }
+  }
+  @media (max-width: 520px), (max-height: 520px) { bottom: 7px; padding: 3px; button { gap: 5px; padding: 0 10px; font-size: 12px; } }
+  .stage:has(.mobile-pages)[data-focus=map]:not([data-framing=board]) > & { top: 8px; bottom: auto; }
+}
+
+/* ── Into a topic and back out ─────────────────────────── */
+.flown .mn-title { visibility: hidden; }
+.passing-title { position: absolute; z-index: 5; inset: 0; pointer-events: none; color: var(--text); > div { position: absolute; } }
+.landing-ring { position: absolute; z-index: 4; pointer-events: none; background: radial-gradient(closest-side, transparent 62%, color-mix(in oklab, var(--branch) 26%, transparent) 84%, transparent); }
+
+/* ── Ink ───────────────────────────────────────────────── */
+/* What the project assistant writes in the margin (ink.js), in its own hand and pen. A line is written word by word. */
+:is(.ink-layer, .margin-notes) .ink, .room-ink, #dialog .ink-read { font: 500 26px/30px Caveat, cursive; letter-spacing: normal; text-align: left; color: var(--ink-pen); }
+.ink svg { position: absolute; overflow: visible; fill: none; stroke: currentColor; stroke-linecap: round; }
+.ink path { vector-effect: non-scaling-stroke; stroke-width: 1.55; }
+.ink-line { display: block; width: max-content; height: 30px; white-space: pre; span { position: relative; } svg { inset: 2px 0 0; width: 100%; height: 100%; opacity: .8; } }
+/* The layer is 1000 units wide, so dragging can read the scale. */
+.margin-notes { position: absolute; z-index: 4; left: 0; top: 0; width: 1000px; height: 0; pointer-events: none;
+  .ink { position: absolute; cursor: grab; touch-action: none; user-select: none; pointer-events: auto; &:active { cursor: grabbing; } }
+  .ink:is(:hover, :focus-visible)::after { content: "•••"; position: absolute; right: 0; bottom: -14px; font: 16px/1 system-ui; letter-spacing: 2px; }
+  .ink-arrow { left: 50%; top: calc(50% - 10px); width: 25px; height: 20px; transform-origin: 0 50%; }
+  .ink-teaser { overflow: hidden; cursor: pointer; touch-action: auto; &::after { content: none !important; } .ink-line { width: auto; overflow: hidden; text-overflow: ellipsis; } }
+}
+/* Curated notes stand beside the core, on a tall map in the margin. */
+.ink-layer { position: absolute; z-index: 4; left: -148px; top: 189px; width: 296px; rotate: -3deg; pointer-events: none;
+  .ink-arrow { left: 40%; bottom: 100%; width: 25px; height: 20px; rotate: -78deg; }
+  .portrait & { left: -288px; top: -40px; width: 132px; .ink-arrow { left: 92%; rotate: 12deg; } }
+}
+:is(.world[data-level=outline], .stage:is(.arranging, .leaving)) :is(.ink-layer, .margin-notes) { visibility: hidden; }
+.room-ink { display: none;
+  @container (min-width: 880px) { .reading & { flex: 0 1 auto; display: block; min-width: 0; margin-right: 12px; overflow: clip; font-size: 21px; rotate: -2deg; } }
+  @container (max-width: 1160px) { .roomy .reading & { display: none; } }
+}
+#dialog .ink-read { margin: 12px 0; line-height: 32px; overflow-wrap: anywhere;
+  /* What to do with a note stands on the left, closing it alone on the right. */
+  ~ .actions { justify-content: flex-start; .primary { margin-left: auto; } }
+}
+
+/* ── Movement ──────────────────────────────────────────── */
+/* What is new comes out of the core along its thread and unfolds from the joint. There is no end frame, so everything settles on the look of its own level. */
+.stage:not(.still) {
+  .growing { .nerve { stroke-dasharray: 100; animation: grow-nerve .5s var(--settle) var(--delay) backwards; } :is(.aura, .fibres) { animation: wake .42s ease calc(var(--delay) + .14s) backwards; } }
+  .budding { animation: unfold var(--d3) var(--settle) var(--delay) backwards; --out: -34px; &.west { --out: 34px; } &.nucleus { --out: 0px; } }
+  .flame { animation: sway 6.4s ease-in-out calc(var(--h, 0) * -41ms) infinite; }
+  .spark, .echo { animation: stream 9s ease-in-out var(--phase) infinite; .growing > & { animation-delay: calc(1s + var(--delay) - var(--phase)); } }
+  .echo { animation-name: echo; }
+  .tide { animation: drift 90s linear infinite; &.reverse { animation-duration: 134s; animation-direction: reverse; } &.late { animation-duration: 210s; } }
+  &:is(.panning, .passing, .wheel-zoom) :is(.spark, .echo, .tide, .flame) { animation-play-state: paused !important; }
+  .writing { .ink-line { animation: ink-sweep var(--pace) linear var(--delay) backwards; } path { stroke-dasharray: 1; animation: ink-stroke .32s ease-out calc(var(--delay, 0ms) + var(--pace, 0ms)) backwards; } }
+}
+@keyframes grow-nerve { from { stroke-dashoffset: 100; } to { stroke-dashoffset: 0; } }
+@keyframes grow-tip { from { stroke-dashoffset: 11; } to { stroke-dashoffset: -100; } }
+@keyframes unfold { from { opacity: 0; transform: translateX(var(--out)) scale(.72, .5); } 45% { opacity: 1; } }
+@keyframes wake { from { opacity: 0; } }
+@keyframes drift { to { transform: rotate(360deg); } }
+/* A candle in a still room. */
+@keyframes sway { 0%, 100% { transform: rotate(-1.6deg) scaleY(.98); } 31% { transform: rotate(1.1deg) scaleY(1.035); } 52% { transform: rotate(-.4deg) scaleY(.965); } 74% { transform: rotate(1.9deg) scaleY(1.02); } }
+@keyframes stream { 0% { opacity: 0; stroke-dashoffset: 2; } 4% { opacity: 1; } 25% { opacity: .9; } 30%, 100% { opacity: 0; stroke-dashoffset: -100; } }
+@keyframes echo { 0%, 26% { opacity: 0; transform: scale(.5); } 31% { opacity: .5; } 44%, 100% { opacity: 0; transform: scale(2.6); } }
+@keyframes ink-sweep { from { clip-path: polygon(-8% -30%, -2% -30%, -6% 130%, -8% 130%); } 38% { clip-path: polygon(-8% -30%, 45% -30%, 38% 130%, -8% 130%); } 53% { clip-path: polygon(-8% -30%, 52% -30%, 49% 130%, -8% 130%); } to { clip-path: polygon(-8% -30%, 115% -30%, 109% 130%, -8% 130%); } }
+@keyframes ink-stroke { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }

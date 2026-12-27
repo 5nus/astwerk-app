@@ -1,0 +1,15 @@
+{
+  "appId": "app.astwerk.desktop",
+  "productName": "Astwerk",
+  "directories": { "output": "dist", "buildResources": "src/desktop" },
+  "files": ["bin/", "src/", "skills/", "package.json", "LICENSE", "THIRD-PARTY-LICENSES.txt", "!src/site/", "!src/relay/", "!bin/astwerk-relay.mjs", "!**/*.map", "!node_modules/pdfjs-dist/{web,types,image_decoders,build,legacy/web,legacy/image_decoders}/**"],
+  "asarUnpack": ["node_modules/@napi-rs/**/*.node"],
+  "npmRebuild": false,
+  "toolsets": { "appimage": "1.0.3" },
+  "publish": null,
+  "electronLanguages": ["de", "en-US"],
+  "linux": { "target": ["AppImage"], "syncDesktopName": true, "category": "Office", "executableName": "astwerk", "icon": "src/web/icon-512.png", "artifactName": "Astwerk-${version}-Linux-${arch}.${ext}" },
+  "win": { "target": ["nsis"], "icon": "src/web/icon-512.png", "artifactName": "Astwerk-${version}-Windows-${arch}.${ext}" },
+  "nsis": { "oneClick": true, "perMachine": false, "packElevateHelper": false },
+  "mac": { "target": ["dmg", "zip"], "category": "public.app-category.productivity", "icon": "src/web/icon-512.png", "hardenedRuntime": true, "artifactName": "Astwerk-${version}-macOS-${arch}.${ext}" }
+}

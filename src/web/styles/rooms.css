@@ -1,0 +1,388 @@
+/* What is inside the rooms beside the map: the library of sources and files and the temporary area, with
+   the inbox and the scratchpad that open above them. Where a surface lies and how large it is drawn is in
+   board.css. It is laid out at the size it is read at, so its queries ask for the space on the screen even
+   while the camera moves. Besides the open room (.reading) it is seen only while the areas are arranged. */
+
+/* ── Every room ────────────────────────────────────────── */
+/* The heading and its instruments lie on the cloth. Below them one sheet of paper carries shelf, list and detail and runs out at the lower edge of the window. */
+.reading :is(.library, .task-surface) { background: var(--light), var(--sheet); background-size: 100vw 100dvh; background-position: var(--sheet-x) var(--sheet-y); box-shadow: none; }
+.task-surface { container: tasks / size; }
+.lib-bar, .task-surface > header { flex: none; display: flex; align-items: center; gap: 7px; height: 90px; padding: 0 var(--gutter);
+  .roomy & { height: 72px; padding: 0 22px 0 92px; }
+}
+.task-surface > header { container: taskbar / inline-size;
+  button { display: flex; align-items: center; justify-content: center; gap: 7px; width: 36px; min-width: 36px; height: 36px; border-radius: 18px; color: var(--muted); &:hover { color: var(--text); background: var(--hover); } }
+  @container tasks (max-width: 750px) or (max-height: 520px) { gap: 3px; height: 55px; padding-inline: 10px; }
+  .portrait & { padding-inline: 7px; }
+  .arranging & { gap: 5px; height: 64px; padding-inline: 14px; background: var(--surface-bar); button { width: auto; border-radius: 9px; } @container tasks (max-height: 430px) { height: 46px; } }
+  .arranging .portrait & { padding-inline: 7px; }
+}
+.room-title { flex: 1; display: flex; align-items: center; gap: 15px; min-width: 0; white-space: nowrap; user-select: none;
+  > div { min-width: 0; }
+  h2 { overflow: hidden; text-overflow: ellipsis; font: 560 28px/1.19 var(--font); letter-spacing: -.043em; }
+  span { display: block; margin-top: 4px; font-size: 12.5px; font-weight: 490; font-variant-numeric: tabular-nums; color: var(--muted); }
+  i { margin-inline: 3px; font-style: normal; }
+  @container library (max-width: 950px) { gap: 9px; h2 { font-size: 23px; } .room-mark { width: 43px; } }
+  @container library (max-width: 800px) { h2 { font-size: 20px; } }
+  @container library (max-width: 679px) or (max-height: 520px) { display: none; }
+  @container tasks (max-width: 750px) or (max-height: 520px) { display: none; }
+  .arranging & { display: none; }
+  /* In a wide window the line of rooms stands in its place (board.css). It is still there for whoever listens, and on the way in. */
+  .roomy & { h2 { font-size: 22px; letter-spacing: -.03em; } span { display: none; } .room-mark { width: 44px; height: 44px; } }
+  .roomy[data-room] & { visibility: hidden; }
+}
+.room-mark { flex: none; width: 54px; height: 54px; overflow: visible; color: var(--room); }
+.room-etching { display: none; }
+.room-progress { stroke-dasharray: var(--completion, 0) 100; }
+/* The topic an entry comes from. */
+.room-origin { display: none; flex: none; max-width: 27%; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; line-height: 24px; letter-spacing: 0; color: var(--muted);
+  &::before { content: ""; display: inline-block; width: 6px; height: 6px; margin: 0 7px 2px 0; border-radius: 50%; background: var(--tone); }
+}
+.board-scroll { height: 100%; padding: 6px; border-radius: inherit; overflow-y: auto; overscroll-behavior: contain; scroll-padding-block: 10px; scrollbar-width: thin; scrollbar-color: var(--line-3) transparent; touch-action: pan-y; cursor: default; }
+/* Only an edge with more beyond it fades. A short list has no timeline, and the last row comes out of the fade at the end. */
+@supports (animation-timeline: scroll(self)) {
+  @property --scroll-edge { syntax: "<length>"; inherits: false; initial-value: 0px; }
+  @keyframes list-tail { from, 95% { --scroll-edge: 26px; } to { --scroll-edge: 0px; } }
+  .board-scroll { mask-image: linear-gradient(black calc(100% - var(--scroll-edge)), transparent); animation: list-tail linear both; animation-timeline: scroll(self); .arranging .world & { animation: none; mask-image: none; } }
+}
+
+/* ── The library ───────────────────────────────────────── */
+.library { container: library / size; font-size: 14px; touch-action: pan-x pan-y;
+  button { transition: background .12s, color .12s; &:focus-visible { outline-offset: -2px; } }
+  .area:not(.reading) & :is(.lib-bar, .lib-pathbar, .lib-footer) { display: none; }
+}
+.lib-tool { flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 8px; color: var(--muted);
+  &:disabled { opacity: .28; cursor: default; }
+  &:enabled:hover { color: var(--text); background: var(--hover); }
+  &[data-lib=sort][aria-pressed=true] { color: var(--violet); background: var(--surface-selection); }
+  &:is([data-lib=back], [data-lib=left], [data-lib=prev]) svg { rotate: 180deg; }
+  .lib-bar & { width: 36px; height: 36px; border-radius: 18px; }
+  .lib-pathbar & { width: 26px; height: 26px; }
+  .lib-pathbar .room-pager & { width: 32px; height: 32px; }
+  &[hidden] { display: none; }
+}
+/* What makes something new, and what opens the chosen entry. */
+.lib-bar .lib-create, .lib-actions .primary { border: 0; font-weight: 600; color: var(--on-room); background: var(--room); box-shadow: 0 1px 2px #0002, 0 12px 22px -14px var(--room), inset 0 1px 0 #ffffff30; &:enabled:hover { color: var(--on-room); background: var(--accent-hover); } }
+.lib-create { margin-left: 5px; }
+.lib-search { display: flex; align-items: center; gap: 9px; width: clamp(150px, 27cqw, 270px); height: 38px; margin-right: 6px; padding-inline: 15px; border-radius: 19px; color: var(--muted); background: color-mix(in oklab, var(--sunken) 78%, var(--cell));
+  &:hover { box-shadow: inset 0 0 0 1px var(--line-2); }
+  &:focus-within { color: var(--room); background: var(--cell); box-shadow: inset 0 0 0 1px var(--room), 0 0 0 4px var(--surface-selection); kbd { visibility: hidden; } }
+  input[type=search] { font-size: var(--touch-field, 14px); width: 100%; min-width: 0; height: 35px; padding: 0; border: 0; outline: none; color: var(--text); background: none; box-shadow: none; &::placeholder { color: var(--muted); } }
+  kbd { padding: 2px 3px; line-height: 1.2; color: var(--muted); }
+  @container library (max-width: 950px) { width: 23cqw; }
+  .roomy & { width: clamp(200px, 17cqw, 290px); }
+}
+
+.lib-pathbar, .lib-footer { flex: none; display: flex; align-items: center; font-size: 13px; color: var(--muted); }
+.lib-pathbar { gap: 5px; height: 46px; padding: 0 var(--gutter);
+  nav { display: flex; align-items: center; overflow: auto; scrollbar-width: none; }
+  /* Columns that all fit need no way between them. */
+  &:not(:has(> :is([data-lib=left], [data-lib=right]):enabled)) > :is([data-lib=left], [data-lib=right]) { display: none; }
+}
+.lib-pathbar nav button, .lib-footer button { display: flex; align-items: center; gap: 7px; padding: 5px 7px; border-radius: 7px; white-space: nowrap;
+  &:hover { color: var(--text); background: var(--hover); }
+  &:last-child { color: var(--violet); }
+}
+.lib-pathbar nav button:last-child { font-weight: 600; }
+.lib-history { display: flex; align-items: center; margin-right: 4px; padding-right: 8px; border-right: 1px solid var(--line); }
+.lib-home, .lib-to-list { display: none; }
+.lib-switch { flex: none; display: flex; align-items: center; gap: 1px; margin-left: auto; padding: 3px; border-radius: 18px; background: color-mix(in oklab, var(--sunken) 78%, var(--cell));
+  .lib-pathbar & .lib-tool { height: 27px; border-radius: 15px; }
+  [aria-pressed=true] { &:not(:hover) { color: var(--violet); } &.lib-tool { background: var(--raised); box-shadow: var(--rest), var(--edge); } }
+}
+/* Steps through what the list shows without the pointer crossing it. */
+.room-pager { flex: none; display: none; align-items: center; margin-left: 12px; padding-left: 14px; border-left: 1px solid var(--line); font-variant-numeric: tabular-nums; white-space: nowrap; span { min-width: 70px; padding: 0 6px; font-size: 12px; text-align: center; } }
+.lib-footer { gap: 9px; height: 44px; padding: 0 18px; border-top: 1px solid var(--line);
+  span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  [data-lib=reveal] { min-width: 0; overflow: hidden; }
+  [data-lib=look] { margin-left: auto; }
+}
+
+/* ── Columns of folders, also in the journal ───────────── */
+.lib-body { flex: 1; display: flex; min-height: 0; .reading & { margin: 4px clamp(0px, 1.4cqw, 18px) 0; border-radius: 26px 26px 0 0; overflow-y: hidden; background: var(--paper); box-shadow: var(--shadow), var(--edge); } }
+.lib-track { flex: 1; position: relative; display: flex; min-width: 0; overflow: auto hidden; overscroll-behavior: contain; scrollbar-width: thin; }
+.lib-column { flex: 0 0 28%; display: flex; flex-direction: column; min-width: 0;
+  &:first-child { flex-basis: 32%; background: color-mix(in srgb, var(--sheet) 34%, var(--cell)); }
+  &:last-child { flex: 1 0 40%; min-width: 312px; }
+  & + & { border-left: 1px solid var(--line); }
+  h3, h4 { flex: none; padding: 15px 19px 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; line-height: 1.35; font-weight: 620; color: var(--muted); }
+  h4 { padding: 19px 10px 8px; }
+  &:last-child h3 { color: var(--text); box-shadow: inset 0 2px var(--violet); }
+  .board-scroll { flex: 1; height: auto; min-height: 0; padding: 0 9px 14px; touch-action: pan-x pan-y; }
+  .reading & {
+    &:not(:last-child) { background: var(--quiet); }
+    h3 { height: 49px; padding: 0 20px; font-size: 14px; line-height: 49px; font-weight: 610; letter-spacing: -.012em; box-shadow: none; }
+    &:not(:last-child) h3, h4 { font-size: 12.5px; font-weight: 560; letter-spacing: 0; }
+    h4 { padding-block: 22px 8px; }
+    &:not(:hover, :focus-within) .board-scroll { scrollbar-color: transparent transparent; }
+  }
+}
+.lib-folder, .collection-entry { display: flex; align-items: center; gap: 11px; width: 100%; min-height: 45px; margin-bottom: 2px; padding: 10px; border-radius: 9px; line-height: 1.38; text-align: left; color: var(--text);
+  &:hover { background: var(--hover); }
+  &:is([aria-expanded=true], [aria-selected=true]) { color: var(--accent-text); background: var(--surface-selection, var(--accent-soft)); }
+}
+.lib-folder {
+  span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  small { font-size: 12px; font-weight: 500; font-variant-numeric: tabular-nums; color: var(--muted); }
+  > svg:first-child { margin-inline: 2px; color: var(--violet); }
+  > svg:last-child { color: var(--muted); }
+  .reading & { min-height: 42px; border-radius: 13px; &[aria-expanded=true] { color: var(--room); } }
+}
+.library .receiving { background: var(--surface-selection); box-shadow: inset 0 0 0 2px var(--accent); }
+.folder-shape { position: relative; flex: none; width: 22px; height: 15px; margin-top: 3px; border-radius: 2px 3px 4px 4px; background: hsl(var(--folder-hue) 70% 66%); box-shadow: inset 0 1px #fff6;
+  &::before { content: ""; position: absolute; top: -3px; left: 0; width: 11px; height: 4px; border-radius: 3px 0 0; clip-path: polygon(0 0, 78% 0, 100% 100%, 0 100%); background: hsl(var(--folder-hue) 65% 64%); }
+  .reading & { width: 19px; height: 14px; background: color-mix(in oklab, var(--dye) 86%, var(--cell)); box-shadow: inset 0 1px #ffffff4d; --dye: oklch(from hsl(var(--folder-hue, 262) 60% 50%) var(--tone-l) var(--tone-c) h); &::before { background: color-mix(in oklab, var(--dye) 60%, var(--cell)); } }
+}
+.lib-empty { display: grid; justify-items: center; gap: 13px; padding: 36px 12px; overflow-wrap: anywhere; text-align: center; color: var(--muted); button { color: var(--violet); } }
+
+/* ── Entries ───────────────────────────────────────────── */
+.collection-entry { gap: 14px; padding: 10px 12px; cursor: pointer;
+  &:active { cursor: grabbing; }
+  .caption { display: grid; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
+  b { font-size: 15px; font-weight: 560; letter-spacing: -.01em; }
+  small { font-size: 12.5px; color: var(--muted); }
+  .reading & { padding: 11px 13px; border-radius: 16px;
+    b { font-weight: 550; }
+    .cover { background: var(--quiet); &.sample { background: #f3eeea; } }
+    .library:not(.gallery-mode) & .src-thumb:not(.loaded) svg { width: 21px; height: 21px; }
+    .library:not(.gallery-mode) &:not([aria-selected=true]) .src-thumb:not(.loaded) svg { color: var(--muted); }
+  }
+}
+/* The cover of an entry: its picture, how its text begins, or the sign of its kind. The pages of contents.css frame it their own way. */
+.cover { flex: none; display: grid; place-items: center; width: 44px; height: 52px; border-radius: 6px; overflow: hidden; white-space: pre-line; color: var(--violet); background: var(--surface-bar);
+  > img, .src-thumb, .src-thumb img { width: 100%; height: 100%; border-radius: 0; color: inherit; }
+  > img, .src-thumb img { object-fit: contain; box-shadow: none; }
+  > img { height: auto; min-height: 0; max-height: 100%; border-radius: 4px; background: white; }
+  &.sample { display: block; padding: 5px; font: 4px/1.45 var(--font); overflow-wrap: anywhere; color: #323448; background: #e4e6f1; }
+  &.xlsx { font-family: monospace; white-space: pre; background: repeating-linear-gradient(#edf6f1 0 1.48em, #cedfd6 1.48em 1.55em); }
+}
+.gallery-mode {
+  .lib-files { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(158px, 100%), 1fr)); gap: 8px; }
+  .collection-entry { flex-direction: column; align-self: stretch; gap: 10px; padding: 12px; text-align: center; }
+  .collection-entry .cover { width: 100%; height: 138px; }
+  .cover.sample { padding: 12px; font-size: 8px; text-align: left; }
+  .caption { max-width: 100%; }
+  .reading & {
+    .lib-files { grid-template-columns: repeat(auto-fill, minmax(min(175px, 100%), 1fr)); gap: 13px 8px; }
+    .collection-entry { gap: 9px; padding: 8px; text-align: left; .cover { height: auto; aspect-ratio: 4 / 3; } }
+    .cover .src-thumb img { object-fit: cover; }
+    .caption { grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 6px; width: 100%; :is(b, small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } b { font-size: 13px; } small { max-width: 9ch; font-size: 10px; } }
+  }
+}
+
+/* ── The chosen entry ──────────────────────────────────── */
+.lib-inspector { width: 32%; border-left: 1px solid var(--line); background: color-mix(in srgb, var(--sheet) 44%, var(--cell));
+  .board-scroll { padding: 24px; scroll-padding-block: 20px; }
+  h3 { margin: 21px 0 6px; overflow-wrap: anywhere; font: 600 23px/1.32 var(--board); letter-spacing: -.03em; }
+  p, dl { font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; color: var(--muted); }
+  dl { display: grid; grid-template-columns: auto 1fr; gap: 10px 16px; padding-block: 17px; border-block: 1px solid var(--line); }
+  dd { margin: 0; color: var(--text); button { overflow-wrap: anywhere; color: var(--violet); } }
+  .lib-summary { margin-top: 8px; }
+  .reading & { background: var(--cell); h3 { font-size: 21px; font-weight: 590; text-wrap: balance; } }
+}
+.lib-folder-info .folder-shape { display: block; margin: 34px 0 32px 22px; scale: 3; }
+.lib-actions { display: flex; align-items: center; gap: 6px; margin: 18px 0; .primary { flex: 1; justify-content: center; height: 38px; border-radius: 19px; } }
+.lib-map { display: flex; align-items: center; gap: 8px; padding: 15px 0; font-size: 13px; color: var(--muted); &:hover { color: var(--violet); } }
+.lib-peek { position: relative; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; width: 100%; height: clamp(150px, 36cqh, 370px); padding: 14px; border-radius: 12px; background: color-mix(in srgb, var(--text) 4%, transparent);
+  > span:last-child { position: absolute; right: 10px; bottom: 10px; padding: 7px; border-radius: 7px; color: var(--muted); background: var(--cell); }
+  &:hover > span:last-child { color: var(--violet); }
+  .cover { width: 100%; min-width: 0; height: 100%; min-height: 0; background: none; }
+  .cover.sample { max-width: 240px; padding: 16px; font-size: 12px; line-height: 1.48; text-align: left; background-color: #eef0f7; box-shadow: 0 6px 15px #0002; }
+  &:has(.loaded) .lib-address { display: none; }
+  .reading & { border-radius: 18px; background: var(--quiet);
+    .cover.sample { padding: 9% 8%; border-radius: 4px; line-height: 1.55; background: #fffdfb; box-shadow: 0 1px 2px #4a22331a, 0 16px 34px -14px #4a223340;
+      &:has(> :is(strong, span)) { justify-items: stretch; white-space: normal; }
+      > :is(strong, span) { display: block; margin-bottom: .8em; }
+      > strong { font: 600 1.45em/1.17 var(--board); letter-spacing: -.025em; text-wrap: balance; }
+    }
+  }
+}
+/* A web page without a picture shows its address and what it says about itself. */
+.lib-peek:has(.lib-address):not(:has(.loaded)) { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 20px; height: auto; min-height: 165px; padding: 24px;
+  .cover { width: 32px; height: 32px; }
+  > span:last-child { top: 10px; bottom: auto; }
+  .reading & { justify-content: flex-start; gap: 9px; min-height: 205px; padding: 20px 20px 74px; overflow: hidden; background: var(--surface-selection); }
+}
+.lib-address { display: flex; flex-direction: column; gap: 9px; min-width: 0; max-width: 100%; overflow-wrap: anywhere; font-size: 14px; line-height: 1.5; text-align: left; color: var(--muted);
+  b { font-size: 18px; letter-spacing: -.02em; color: var(--text); }
+  > span, small { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
+  small { -webkit-line-clamp: 2; font-size: 12px; }
+  > span:empty { display: none; }
+  .reading & { gap: 3px; b { font-size: 20px; font-weight: 570; } }
+}
+.address-art { position: absolute; inset: auto 0 0; width: 100%; height: 78px; opacity: .59; color: var(--room); pointer-events: none; }
+
+/* ── In less space ─────────────────────────────────────── */
+@container library (min-width: 1081px) and (min-height: 511px) { .room-pager:not([hidden]) { display: flex; } .lib-footer { display: none; } }
+@container library (max-width: 1080px) or (max-height: 510px) {
+  .lib-inspector { display: none; }
+  .lib-column { &:nth-child(n) { flex-basis: 37%; } &:last-child { flex-basis: 63%; } }
+}
+@container library (max-width: 950px) { .lib-bar { gap: 4px; padding-inline: 15px; } }
+@container library (max-width: 800px) { .lib-search kbd { display: none; } .reading .lib-column h3 { padding-inline: 12px; } .reading .lib-peek:has(.lib-address):not(:has(.loaded)) { min-height: 160px; padding: 15px 15px 54px; } .address-art { height: 54px; } }
+@container library (max-width: 740px) {
+  .lib-history, .lib-footer [data-lib=reveal] { display: none; }
+  .lib-folder { gap: 8px; font-size: 13px; }
+  .lib-footer { height: 38px; padding-inline: 10px; }
+}
+@container library (max-width: 679px) or (max-height: 520px) {
+  .reading .lib-column h3, .lib-search kbd { display: none; }
+  .lib-search { flex: 1; min-width: 0; }
+  .lib-bar { gap: 3px; height: 55px; padding-inline: 10px; .lib-tool { width: 32px; height: 32px; } }
+  .lib-pathbar { height: 40px; padding-inline: 10px; }
+}
+/* One column at a time, and the way back to the folders. */
+@container library (max-width: 679px) {
+  .reading .lib-body { margin: 0; border-radius: 20px 20px 0 0; }
+  .source-details {
+    .lib-track, .lib-footer { display: none; }
+    .lib-inspector { display: block; width: 100%; border-left: 0; .board-scroll { padding: 16px; } }
+    .lib-to-list { display: flex; align-items: center; gap: 7px; padding: 4px 0 16px; color: var(--violet); }
+  }
+}
+@container library (max-width: 660px) {
+  .lib-track { scroll-snap-type: x mandatory; scrollbar-width: none; }
+  .lib-column:nth-child(n) { flex: 0 0 100%; min-width: 0; scroll-snap-align: start; }
+  .lib-home { flex: none; display: flex; align-items: center; gap: 6px; padding: 7px 5px; border-radius: 7px; color: var(--violet); &[aria-pressed=true] { background: var(--surface-selection); } }
+  .lib-pathbar {
+    > :is([data-lib=left], [data-lib=right]), nav > :not(:last-child) { display: none; }
+    .lib-tool { width: 28px; height: 32px; }
+    .lib-switch .lib-tool { width: 30px; height: 26px; }
+    nav { min-width: 0; button:last-child { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; svg { display: none; } } }
+  }
+}
+@container library (max-height: 430px) {
+  .lib-footer, .lib-history, .lib-column h3, .collection-entry small { display: none; }
+  .lib-tool { width: 32px; height: 32px; }
+  .lib-create { margin-left: 0; }
+  .lib-column .board-scroll { padding: 6px; }
+  .lib-folder, .collection-entry { min-height: 36px; padding: 6px 9px; }
+  .collection-entry .cover { width: 30px; height: 34px; }
+}
+@container library (max-height: 325px) { .lib-folder { padding-block: 5px; } }
+@container library (max-width: 340px) { .lib-search svg { display: none; } }
+@container library (max-width: 275px) { .lib-pathbar .lib-switch, .lib-footer [data-lib=look] { display: none; } .lib-footer button:last-child { margin-left: auto; } }
+
+/* Sources keep folders, results and details side by side for much longer. */
+@container library (min-width: 680px) {
+  [data-section=sources] {
+    .lib-inspector { flex: none; display: block; }
+    .lib-column { &:first-child { flex-basis: 34%; } &:last-child { flex: 1 0 52%; min-width: 0; } }
+    .lib-footer { display: none; }
+    .room-pager:not([hidden]) { display: flex; }
+  }
+}
+@container library (min-width: 680px) and (max-width: 1080px) {
+  [data-section=sources] {
+    .lib-folder { gap: 7px; padding: 8px 6px; svg:last-child { display: none; } }
+    .lib-column .board-scroll { padding-inline: 6px; }
+    .collection-entry { gap: 10px; }
+    .lib-inspector { .board-scroll { padding: 14px; } dl { grid-template-columns: 1fr; gap: 6px; } dt { font-size: 12px; } }
+    .lib-peek { height: clamp(128px, 29cqh, 268px); padding: 9px; }
+    .lib-actions { flex-wrap: wrap; gap: 2px; .primary { padding-inline: 8px; } }
+  }
+}
+
+@container library (min-width: 1120px) { .reading { .collection-entry .room-origin { display: block; } .lib-column { &:first-child { flex-basis: clamp(242px, 23cqw, 345px); } .board-scroll { padding-inline: 13px; } h3 { padding-inline: 23px; } } } }
+
+/* Seen from afar while the areas are arranged: larger letters, and no more than names and pictures. */
+.area:not(.reading) {
+  .library:not(.gallery-mode) .collection-entry { padding-block: 8px; }
+  .address-art { display: none; }
+  [data-section=sources] {
+    .lib-inspector :is(.lib-actions, .lib-map, dl), .lib-peek > span:last-child { display: none; }
+    .lib-peek { height: clamp(150px, 55cqh, 370px); }
+    .lib-column h3, .lib-folder { font-size: 17px; }
+    .lib-folder { min-height: 54px; }
+    .collection-entry { padding-inline: 9px; b { font-size: 21px; } small { font-size: 16px; } }
+  }
+  [data-section=documents] {
+    .collection-entry small { display: block; }
+    .collection-entry .cover { width: 34px; height: 42px; }
+    .gallery-mode {
+      .lib-files { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
+      .collection-entry { gap: 6px; padding: 7px; .cover { width: 100%; height: clamp(54px, 32cqh, 130px); } }
+      .caption { overflow: hidden; white-space: nowrap; b { overflow: hidden; text-overflow: ellipsis; font-size: 13px; } small { display: none; } }
+    }
+  }
+}
+
+/* What gives way under the hand. In Safari nothing on the canvas moves by itself (board.css). */
+.stage:not(.still, .flat) .reading {
+  .lib-search { transition: box-shadow .19s, color .19s; }
+  :is(.lib-tool, .lib-actions .primary) { transition: background .16s, color .16s, scale .2s var(--ease); &:active { scale: .94; } }
+  .folder-shape { transition: transform .23s var(--ease); transform-origin: center bottom; }
+  .lib-folder:hover .folder-shape { transform: perspective(90px) rotateX(-19deg) translateY(-2px); }
+  .gallery-mode { .cover img { transition: scale .4s var(--ease); } .collection-entry:hover img { scale: 1.045; } }
+  .address-art { transition: translate .5s var(--ease); }
+  .lib-peek:hover .address-art { translate: 0 -4px; }
+}
+
+/* ── Quick look ────────────────────────────────────────── */
+dialog:has(.quick-look) { width: min(1080px, 94vw); overflow: hidden; .dlg { display: block; padding: 0; } }
+.quick-look { display: flex; flex-direction: column; height: min(86dvh, 920px); }
+.quick-bar { display: flex; align-items: center; gap: 5px; padding: 12px 18px; border-bottom: 1px solid var(--line);
+  h2 { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  span { font-size: 13px; font-variant-numeric: tabular-nums; color: var(--muted); }
+  @media (max-width: 640px) { flex-wrap: wrap; padding: 8px; h2 { order: 1; flex-basis: 100%; padding: 6px; } .primary { margin-left: auto; } }
+}
+.quick-content { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain;
+  &:focus { outline: none; }
+  article.md h2 { font: 600 27px/1.2 var(--board); letter-spacing: -.025em; }
+  &:has(.quick-vector) { display: flex; padding: 24px; }
+  .quick-vector { display: block; width: 100%; max-height: 100%; margin: auto; object-fit: contain; background: white; }
+  article { max-width: 760px; margin: auto; padding: 40px 32px; font-size: 16px; user-select: text; pre { max-height: none; } @media (max-width: 640px) { padding: 22px; } }
+  .viewer { height: 100%; max-height: none; border: 0; border-radius: 0; }
+  .vw-picture { max-height: calc((80dvh - 128px) * var(--zoom)); }
+  [data-vw=wide] { display: none; }
+}
+
+/* ── The temporary area ────────────────────────────────── */
+/* It reads like the other rooms. While the areas are arranged, a broken outline says that nothing in here stays. */
+.board-temp header {
+  button { flex: none; width: auto; padding-inline: 12px; gap: 6px; white-space: nowrap; }
+  .temp-add { border-radius: var(--r-sm); font-size: 14px; font-weight: 600; &, &:hover { color: var(--on-room); background: var(--room); } &:hover { background: var(--accent-hover); } }
+  .temp-summary { display: none; flex: 1; min-width: 0; padding-left: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 490; font-variant-numeric: tabular-nums; color: var(--muted); }
+  @container taskbar (max-width: 530px) { .reading & button span { display: none; } }
+  @media (max-width: 600px) { button span { display: none; } }
+  .arranging & {
+    .temp-summary { display: block; }
+    button { height: 32px; gap: 7px; flex-shrink: 1; white-space: normal; }
+    button:not(.temp-add) { padding-inline: 0; }
+  }
+}
+.temp-list { flex: 1; min-height: 0; overflow: hidden; border-top: 1px solid var(--line); }
+.temp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); gap: 12px; margin: 0; padding: 0; list-style: none; @container tasks (max-height: 430px) { padding-block: 8px; } }
+.temp-card { display: flex; flex-direction: column; min-width: 0; border-radius: 16px; background: var(--paper); box-shadow: inset 0 0 0 1px var(--line);
+  &:is(:hover, :focus-within) { box-shadow: inset 0 0 0 1px var(--accent-line); }
+  footer { display: flex; align-items: center; gap: 2px; padding: 2px 6px 6px 8px;
+    button, a { display: flex; align-items: center; justify-content: center; gap: 6px; min-width: 32px; height: 32px; border-radius: var(--r-sm); color: var(--muted); &:hover { color: var(--text); background: var(--hover); } }
+    [data-act=temp-delete]:hover { color: var(--danger); }
+    .temp-expiry { justify-content: flex-start; margin-right: auto; padding-inline: 6px; font-size: 12px; font-variant-numeric: tabular-nums; }
+  }
+}
+.temp-open { flex: 1; display: flex; flex-direction: column; align-items: stretch; gap: 8px; min-width: 0; padding: 13px 14px 8px; text-align: left;
+  b { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 15px; font-weight: 600; letter-spacing: -.01em; svg { flex: none; color: var(--room); } span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } }
+  .temp-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; overflow-wrap: anywhere; font-size: 13px; line-height: 1.55; color: var(--muted); @container tasks (max-height: 430px) { -webkit-line-clamp: 2; } }
+}
+.temp-empty { display: grid; justify-items: start; gap: 14px; max-width: 60ch; p { font-size: 14px; line-height: 1.6; color: var(--muted); } }
+.temp-actions { flex-wrap: wrap; [value=delete] { margin-right: auto; } }
+
+/* ── The inbox and the scratchpad ──────────────────────── */
+.inbox-status:not(:empty) { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; color: var(--ok-text); }
+.inbox-list { max-height: min(56vh, 560px); margin: 0; padding: 0; overflow: auto; list-style: none; }
+.inbox-row { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, 220px) auto; align-items: center; gap: 4px 12px; padding: 12px 2px; border-top: 1px solid var(--line);
+  &:first-child { border-top: 0; }
+  > input { width: 17px; height: 17px; }
+  select { width: 100%; min-width: 0; }
+  small { display: block; padding-left: 23px; color: var(--faint); }
+  .inbox-entry { min-width: 0; }
+  .inbox-open { display: flex; align-items: flex-start; gap: 8px; max-width: 100%; font: 600 14px/1.4 var(--font); text-align: left; color: var(--text); svg { flex: none; margin-top: 2px; } span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; } }
+  .inbox-why { grid-column: 2 / -1; font-size: 13px; overflow-wrap: anywhere; color: var(--muted); }
+  @media (max-width: 640px) { grid-template-columns: auto minmax(0, 1fr) auto; .inbox-entry { grid-column: 2 / -1; } select { grid-column: 2; } .inbox-move { grid-column: 3; } }
+}
+.inbox-done { padding: 18px 2px; list-style: none; color: var(--muted); }
+.inbox-actions { .inbox-add { margin-right: auto; } @media (max-width: 640px) { flex-wrap: wrap; } }
+#scratch-body { min-height: min(250px, 42dvh); }
+.dlg #scratch-status { color: var(--muted); &.error { color: var(--danger); } }
+:is(#scratch-previous, #tp-now) pre { max-height: 120px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }

@@ -1,0 +1,37 @@
+name: Test
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - if: runner.os == 'Linux'
+        run: npm test
+      # The folder for temporary files lies behind a link, which no import follows.
+      - if: runner.os == 'macOS'
+        run: TMPDIR="$(cd "$TMPDIR" && pwd -P)" npm test
+      # It must lie outside of AppData, which is closed to files that come in by path.
+      - if: runner.os == 'Windows'
+        run: node --import ./test/windows.mjs --disable-warning=ExperimentalWarning --test "test/*.test.mjs"
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}

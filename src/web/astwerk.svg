@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" role="img" aria-labelledby="name">
+  <title id="name">Astwerk.</title>
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="#211935"/>
+  <path d="M10 47 25 15 40 47M17 33h16" stroke="#b899ff" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  <g fill="#f5edff">
+    <rect x="21" y="11" width="8" height="8" rx="1.6"/>
+    <rect x="6" y="43" width="8" height="8" rx="1.6"/>
+    <rect x="36" y="43" width="8" height="8" rx="1.6"/>
+    <rect x="52" y="43" width="8" height="8" rx="1.6"/>
+  </g>
+</svg>

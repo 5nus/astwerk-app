@@ -1,0 +1,95 @@
+/* ── Your AI: apps, permissions, what goes where (settings/connect.js) ── */
+.settings[data-page=integrations] {
+  .page-head { margin-bottom: 8px; }
+  .set-index { margin-top: 8px; }
+  .set-card h2 { scroll-margin-block-start: calc(var(--head) + 18px); }
+  .row-btns .btn { max-width: 100%; white-space: normal; height: auto; min-height: 36px; padding-block: 6px; }
+  .app-next, .set-note { overflow-wrap: anywhere; }
+}
+.chat-steps {
+  display: grid; gap: 14px; list-style: none; padding: 0; margin: 0; counter-reset: step;
+  li { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 10px; align-items: start; font-size: 14px; line-height: 1.65; }
+  li::before { counter-increment: step; content: counter(step); display: grid; place-items: center; height: 24px; border-radius: 50%; background: var(--hover); color: var(--accent-text); font-weight: 600; }
+  .row-btns { margin-top: 7px; }
+  .link { text-align: left; white-space: normal; max-width: 100%; overflow-wrap: anywhere; }
+  select { min-width: 0; max-width: min(100%, 260px); min-height: 36px; font-size: 14px; }
+}
+.app-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 0 40px;
+  [data-section=direct] & { grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); }
+}
+.app-card { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 10px; padding: 18px 0 22px; border-top: 1px solid var(--line);
+  header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 10px; line-height: 1.6;
+    b { font-size: 15px; font-weight: 600; letter-spacing: -.01em; }
+    small { font-size: 12.5px; color: var(--faint); }
+  }
+}
+.web-chat {
+  border-top: 0; padding-top: 0; border-bottom: 1px solid var(--line); font-size: 14px; line-height: 1.55;
+  [data-pairing] { font-size: 18px; letter-spacing: .04em; font-weight: 600; user-select: all; }
+  .manual p, .copy { overflow-wrap: anywhere; white-space: normal; }
+}
+.app-state { display: flex; align-items: center; gap: 8px; line-height: 1.55; color: var(--muted);
+  .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--line-3); }
+  &.ok { color: var(--soft); .dot { background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 14%, transparent); } }
+  &.warn .dot { background: var(--warn); }
+}
+.app-detail { font-size: 13.5px; line-height: 1.6; color: var(--muted); }
+.app-next { color: var(--muted); b { font-weight: 600; color: var(--soft); } .copy { margin-top: 8px; } }
+.test-result { display: grid; gap: 8px; font-size: 12.5px; line-height: 1.5; &.ok { color: var(--ok); } &.warn > p { color: var(--warn); } }
+.manual { summary { font-size: 13px; color: var(--muted); } &[open] { display: grid; gap: 8px; } }
+.clients { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none;
+  li { display: flex; align-items: center; gap: 10px; font-size: 14px; span:last-child { margin-left: auto; font-size: 12.5px; color: var(--faint); } }
+}
+.set-card pre.copy.example { margin: 0; }
+.client-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 14%, transparent); }
+
+/* What stays, what goes where: a term and what is said about it. */
+.facts { display: grid; margin: 0; font-size: 14px; line-height: 1.55;
+  > div { display: grid; grid-template-columns: 172px minmax(0, 1fr); gap: 2px 28px; padding: 10px 0; & + div { border-top: 1px solid var(--line); } }
+  dt { color: var(--muted); }
+  dd { min-width: 0; margin: 0; overflow-wrap: anywhere; }
+  .dlg & { font-size: 13.5px; > div { grid-template-columns: 132px minmax(0, 1fr); gap: 2px 18px; padding: 7px 0; } }
+  @container main (max-width: 560px) { > div { grid-template-columns: minmax(0, 1fr); } }
+  @media (max-width: 560px) { .dlg & > div { grid-template-columns: minmax(0, 1fr); } }
+}
+
+/* What an app may see. */
+.grant-more { display: grid; gap: 10px; summary { font-size: 13px; color: var(--muted); } }
+:is(.grant-access, .grant-projects) { display: grid; gap: 6px; margin: 0; padding: 10px 14px; border: 1px solid var(--line); border-radius: 10px;
+  legend { padding: 0 4px; font-size: 12.5px; color: var(--muted); }
+  label { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+  small { color: var(--faint); }
+}
+.grant-list { display: grid; gap: 6px; max-height: 210px; padding-left: 24px; overflow-y: auto; }
+.seg button.on { &.a-write { color: var(--accent-text); } &.a-none { color: var(--danger-text); } }
+
+/* ── Updates (settings/updates.js) ─────────────────────── */
+.update { display: grid; justify-items: start; gap: 10px; padding-bottom: 14px; progress { width: min(260px, 100%); margin-right: 10px; vertical-align: middle; accent-color: var(--accent); } }
+
+/* ── The project assistant (settings/assistant.js) ─────── */
+.assistant-setup, .assistant-controls, .assistant-options { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-width: 0; overflow-wrap: anywhere; }
+.assistant-setup {
+  [data-state] b { font-weight: 600; }
+  .btn.small { box-shadow: none; }
+  [role=status]:empty { display: none; }
+  .assistant-error { font-size: 13px; color: var(--danger); }
+}
+.assistant-scope {
+  color: var(--soft);
+  .assistant-options & { color: var(--muted); font-size: 13.5px; line-height: 1.6; max-width: 78ch; }
+  summary { position: relative; display: block; padding-block: 0;
+    /* Keep the arrow beside the last word even when it reaches the edge of the dialog. */
+    &::after { position: absolute; margin-inline-start: 8px; margin-block-start: .46em; }
+    &:is(:focus-visible, :hover) { color: var(--text); }
+  }
+  p { margin-top: 12px; }
+}
+.assistant-controls { margin: 0; padding: 0; border: 0;
+  label { display: flex; align-items: baseline; gap: 8px; }
+  fieldset { min-width: 0; max-height: 260px; overflow-y: auto; }
+  .grant-projects > div { display: grid; justify-items: start; gap: 3px; > small { margin-left: 22px; } }
+}
+.assistant-selectors { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: 12px;
+  label { display: grid; gap: 5px; min-width: 0; font-size: 13px; color: var(--muted); }
+  select { width: 100%; font-size: 1rem; color: var(--text); }
+}

@@ -1,0 +1,372 @@
+/* Astwerk. One cloth carries everything: sidebar, header and canvas are the same sheet, lit from
+   above. Only content is raised from it, by light and shadow instead of borders. Violet marks what
+   is chosen or active. Candlelight belongs to what an AI has added and nobody has looked at yet.
+   Families (--h) wear threads of one cloth: equal lightness and strength, only the hue differs.
+
+   This file holds the values and everything that looks the same everywhere. shell.css is the frame
+   around the views, and every part of the app has a stylesheet of its own beside it. */
+
+/* ── Typefaces ─────────────────────────────────────────── */
+/* Hanken Grotesk is for everything that is read at length or operated. Klee One, the hand, names
+   places and says the one sentence that matters. It has two pens: a fine one (400) for large titles
+   and figures, a firmer one (600) for everything smaller. Its three dots hang in the middle of the
+   line, as in Japanese, so those come from the reading font. */
+@font-face { font-family: "Hanken Grotesk"; font-weight: 100 900; font-display: swap; src: url(/fonts/hanken-grotesk.woff2) format("woff2"); }
+@font-face { font-family: "Hanken Grotesk"; font-weight: 100 900; font-display: swap; src: url(/fonts/hanken-grotesk-ext.woff2) format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+20A0-20AB, U+20AD-20C0, U+2C60-2C7F, U+A720-A7FF; }
+@font-face { font-family: "Hanken Grotesk"; font-style: italic; font-weight: 100 900; font-display: swap; src: url(/fonts/hanken-grotesk-italic.woff2) format("woff2"); }
+@font-face { font-family: "Klee One"; font-weight: 400; font-display: swap; src: url(/fonts/klee-one-regular.woff2) format("woff2"); unicode-range: U+0000-2025, U+2027-FFFF; }
+@font-face { font-family: "Klee One"; font-weight: 400; font-display: swap; src: url(/fonts/klee-one-regular-ext.woff2) format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+20A0-20AB, U+20AD-20C0, U+2C60-2C7F, U+A720-A7FF; }
+@font-face { font-family: "Klee One"; font-weight: 600; font-display: swap; src: url(/fonts/klee-one.woff2) format("woff2"); unicode-range: U+0000-2025, U+2027-FFFF; }
+@font-face { font-family: "Klee One"; font-weight: 600; font-display: swap; src: url(/fonts/klee-one-ext.woff2) format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+20A0-20AB, U+20AD-20C0, U+2C60-2C7F, U+A720-A7FF; }
+
+/* ── Values ────────────────────────────────────────────── */
+/* Midnight velvet. */
+:root {
+  color-scheme: dark;
+  /* The ground, and what lies on it. Lines and hovers are transparent ink, so they fit on every surface. */
+  --bg: #100d15; --panel: #19151f; --raised: #231d2b; --sunken: #0b090f; --well: #120f18; --toast: #2b2434; --backdrop: #0b0810b0;
+  --ink: #fff; --hover: #f7ebff0e; --line: #f7ebff12; --line-2: #f7ebff1f; --line-3: #f7ebff3d;
+  --text: #f5efe9; --soft: #d9d0d3; --muted: #b3a8b4; --faint: #9b909d;
+  --accent: #bda4ff; --accent-hover: #cdb9ff; --accent-text: #e6dbff; --accent-soft: #2a2140; --accent-soft-hover: #362b52; --accent-line: #54457f; --on-accent: #1a1029;
+  --ok: #8fd3ae; --ok-text: #a5e0c0; --on-ok: #0e2118; --warn: #eec584; --folder: #a093a6;
+  --danger: #ff9fa6; --danger-text: #ffc0c4; --danger-line: #87505a; --danger-bg: #2e1a20;
+  /* What an AI has brought and nobody has looked at yet glows: ink, light, ground, line. */
+  --candle: #f0d2a0; --candle-glow: #f5c983; --candle-soft: #2f2620; --candle-line: #6f5a3e;
+  /* The pen of the project assistant. It writes in the margin and never on an entry. */
+  --ink-pen: #8ce4cf;
+  /* Kinds and families: the same cloth in other dyes. */
+  --tone-l: .79; --tone-c: .082; --ink-l: .85; --ink-c: .058; --wash-l: .245; --wash-c: .026; --branch-l: .8; --branch-c: .075;
+  --k-topic: oklch(.8 .1 296); --k-note: oklch(.8 .075 312); --k-document: oklch(.8 .075 264); --k-source: oklch(.81 .07 212); --k-image: oklch(.81 .075 348);
+  --k-finding: oklch(.82 .08 158); --k-question: oklch(.84 .085 80); --k-decision: oklch(.79 .09 12); --k-task: oklch(.8 .08 280);
+  /* Light from above: what rests, what is lifted, what floats, the lit upper edge, and the shade in a hollow. */
+  --light: radial-gradient(90% 58% at 58% -14%, #2b2236, transparent 74%);
+  --rest: 0 1px 2px #0006, 0 10px 20px -12px #000a; --lift: 0 2px 4px #0006, 0 24px 44px -20px #000c;
+  --shadow: 0 2px 6px #0006, 0 18px 40px -14px #000a, 0 56px 110px -40px #000e; --edge: inset 0 1px 0 #fff1e014; --hollow: inset 0 1px 2px #0007;
+  /* The map and its rooms name some values by their place on the sheet and give them other dyes. */
+  --sheet: var(--bg); --cell: var(--panel); --violet: var(--accent); --dock: #211b29f0; --dock-rim: var(--line);
+
+  /* Movement. Touch answers at once (--d1), a surface unfolds (--d2), a journey takes its time (--d3). Cloth settles, silk follows the hand. */
+  --d1: 150ms; --d2: 320ms; --d3: 560ms; --settle: cubic-bezier(.22, .8, .2, 1);
+  --spring: linear(0, .042, .143, .271, .406, .535, .65, .748, .827, .889, .936, .969, .992, 1.007, 1.015, 1.019, 1.02, 1.019, 1.017, 1.014, 1.012, 1.009, 1.007, 1.005, 1.003, 1.002, 1);
+  --r-sm: 12px; --head: 60px;
+  --safe-top: env(safe-area-inset-top, 0px); --safe-right: env(safe-area-inset-right, 0px); --safe-bottom: env(safe-area-inset-bottom, 0px); --safe-left: env(safe-area-inset-left, 0px);
+  /* The thread under a heading, and the mark under a chosen place. They only lend their shape; the colour is the ink of the line. */
+  --stroke: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 600 4' preserveAspectRatio='none'%3E%3Cpath d='M0 2.2C90 1.7 190 1.2 270 1.25 400 1.3 510 1.75 600 2 510 2.3 400 2.75 280 2.75 190 2.75 90 2.55 0 2.2Z'/%3E%3C/svg%3E");
+  --mark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 5' preserveAspectRatio='none'%3E%3Cpath d='M0 3.1C9 1.9 19 1.3 28 1.3 41 1.3 51 1.9 60 2.4 52 3.1 42 3.9 30 4 19 4 8 3.8 0 3.1Z'/%3E%3C/svg%3E");
+  --font: "Hanken Grotesk", "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --board: "Klee One", var(--font); --mono: ui-monospace, "SF Mono", "JetBrains Mono", monospace;
+  font: 14px/1.5 var(--font); color: var(--text); background: var(--bg);
+  -webkit-font-smoothing: antialiased; font-optical-sizing: auto; font-kerning: normal;
+}
+/* Daylight on silk: the same roles with light values. theme.js sets data-theme before the page is drawn. */
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f9f5f3; --panel: #fffdfb; --raised: #ffffff; --sunken: #eee8e5; --well: #f7f2ef; --toast: #ffffff; --backdrop: #efe7e4a6;
+  --ink: #2a1530; --hover: #4a22400c; --line: #4a224014; --line-2: #4a224024; --line-3: #4a22404a;
+  --text: #251b2c; --soft: #43384a; --muted: #64586a; --faint: #706476;
+  --accent: #6641c8; --accent-hover: #5632b3; --accent-text: #4c2aa3; --accent-soft: #ede6fb; --accent-soft-hover: #e2d7f9; --accent-line: #cbbcf0; --on-accent: #fffdfb;
+  --ok: #256b48; --ok-text: #1f5e3f; --on-ok: #fff; --warn: #845400; --folder: #93879a;
+  --danger: #b02a45; --danger-text: #97213a; --danger-line: #e2aab3; --danger-bg: #fbeff0;
+  --candle: #8a5a1c; --candle-glow: #e9b25e; --candle-soft: #fbf0de; --candle-line: #e5c99b; --ink-pen: #00665f;
+  --tone-l: .58; --tone-c: .105; --ink-l: .43; --ink-c: .085; --wash-l: .972; --wash-c: .012; --branch-l: .48; --branch-c: .085;
+  --k-topic: oklch(.5 .15 296); --k-note: oklch(.5 .11 312); --k-document: oklch(.5 .11 264); --k-source: oklch(.5 .085 215); --k-image: oklch(.51 .12 348);
+  --k-finding: oklch(.5 .09 158); --k-question: oklch(.52 .1 72); --k-decision: oklch(.51 .13 12); --k-task: oklch(.5 .12 280);
+  --light: radial-gradient(90% 60% at 58% -14%, #fffefc, transparent 76%);
+  --rest: 0 1px 2px #4a22330d, 0 8px 18px -12px #4a223333; --lift: 0 1px 3px #4a22330f, 0 22px 40px -22px #4a223352;
+  --shadow: 0 1px 3px #4a223312, 0 14px 32px -14px #4a223329, 0 50px 100px -40px #4a223361; --edge: inset 0 1px 0 #fff; --hollow: inset 0 1px 2px #4a223317;
+  --dock: #fffffff2;
+}
+/* The thread of a family: --tone for dots and folders, --branch for lines, --tone-ink for words, --tone-wash as a ground. */
+:root, [style*="--h:"] {
+  --tone: oklch(from hsl(var(--h, 262) 60% 50%) var(--tone-l) var(--tone-c) h); --branch: oklch(from hsl(var(--h, 262) 60% 50%) var(--branch-l) var(--branch-c) h);
+  --tone-ink: oklch(from hsl(var(--h, 262) 60% 50%) var(--ink-l) var(--ink-c) h); --tone-wash: oklch(from hsl(var(--h, 262) 60% 50%) var(--wash-l) var(--wash-c) h);
+}
+
+/* ── Elements ──────────────────────────────────────────── */
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); }
+h1, h2, h3, h4, p, figure { margin: 0; }
+button, input, select, textarea { font: inherit; color: inherit; }
+button { padding: 0; border: 0; background: none; text-align: inherit; cursor: pointer; }
+a { color: var(--accent); }
+::selection { background: color-mix(in srgb, var(--accent) 28%, transparent); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+code { padding: 1px 5px; border-radius: 5px; font: 12.5px var(--mono); background: color-mix(in srgb, var(--ink) 6%, transparent); }
+kbd { padding: 2px 0; font: 500 11px/1 var(--font); letter-spacing: .01em; color: var(--faint); }
+mark { padding: 0 1px; border-radius: 4px; color: var(--text); background: color-mix(in oklab, var(--accent) 22%, transparent); }
+
+/* A field is a shallow hollow in the cloth: a touch darker, with the shade of its upper rim. */
+input, select, textarea {
+  min-width: 0; padding: 9px 13px; border: 1px solid var(--line); border-radius: var(--r-sm); outline: none; background-color: var(--well); box-shadow: var(--hollow);
+  transition: border-color var(--d1), box-shadow var(--d2) var(--settle), background-color var(--d1);
+  &::placeholder { color: var(--faint); }
+}
+select { appearance: none; padding-right: 30px; background-repeat: no-repeat; background-position: right 11px center;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%239b909d' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E"); }
+/* One checkbox and one radio button for the whole app. The tick is drawn, the drop falls into its ring. */
+input:is([type=checkbox], [type=radio]) {
+  appearance: none; flex: none; display: inline-grid; place-items: center; width: 18px; height: 18px; margin: 0; padding: 0; border: 1.5px solid var(--line-3); border-radius: 6px; background: none; cursor: pointer;
+  transition: background-color var(--d1), border-color var(--d1), scale var(--d2) var(--spring);
+  &:is(:hover, :checked) { border-color: var(--accent); }
+  &:active { scale: .86; }
+  &:disabled { opacity: .5; cursor: default; }
+}
+input, select, textarea {
+  &:hover:not(:focus, [type=checkbox], [type=radio]) { border-color: var(--line-2); }
+  &:focus { border-color: var(--accent); background-color: var(--raised); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 14%, transparent); }
+  /* It already has its ring; the outline remains for forced colours. */
+  &:focus-visible:not([type=checkbox], [type=radio]) { outline-color: transparent; }
+}
+input[type=checkbox] {
+  &:checked { background: var(--accent); }
+  &::after { content: ""; width: 9px; height: 5px; margin-top: -2px; border: solid var(--on-accent); border-width: 0 0 2px 2px; rotate: -45deg; opacity: 0; clip-path: inset(-3px 110% -3px -3px); transition: clip-path var(--d2) var(--settle), opacity 80ms; }
+  &:checked::after { opacity: 1; clip-path: inset(-3px); }
+}
+input[type=radio] {
+  &, &::after { border-radius: 50%; }
+  &::after { content: ""; border: 4.5px solid var(--accent); scale: 0; transition: scale var(--d2) var(--spring); }
+  &:checked::after { scale: 1; }
+}
+
+/* What opens says so with its words and a small thread, not with a black triangle. It unfolds; a browser without this simply opens it. */
+summary { cursor: pointer; &:focus-visible { outline-offset: 5px; } }
+:where(summary) { display: flex; align-items: center; gap: 8px; width: fit-content; list-style: none; border-radius: 8px; }
+:where(summary)::-webkit-details-marker { display: none; }
+:where(summary:not(:has(> .i)))::after { content: ""; flex: none; width: 6px; height: 6px; margin-block: 0 3px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; rotate: 45deg; opacity: .6; transition: rotate var(--d2) var(--spring), margin var(--d2) var(--spring); }
+:where(details[open] > summary:not(:has(> .i)))::after { margin-block: 3px 0; rotate: 225deg; }
+details {
+  interpolate-size: allow-keywords;
+  &::details-content { block-size: 0; overflow: clip; overflow-clip-margin: 12px; opacity: 0; }
+  &[open]::details-content { block-size: auto; opacity: 1; }
+  @media (prefers-reduced-motion: no-preference) {
+    :root:not([data-motion=still]) &::details-content { transition: block-size var(--d2) var(--settle), opacity var(--d2), content-visibility var(--d2) allow-discrete; }
+    :root:not([data-motion=still]) &[open]::details-content { transition: block-size var(--d2) var(--settle), opacity var(--d2); }
+  }
+}
+
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { border: 3px solid transparent; border-radius: 10px; background: color-mix(in srgb, var(--ink) 11%, transparent); background-clip: padding-box; &:hover { background-color: color-mix(in srgb, var(--ink) 24%, transparent); } }
+/* Firefox only knows the standard properties. Without them it draws its own bar, light even in the dark. */
+@supports not selector(::-webkit-scrollbar) {
+  :root { scrollbar-color: color-mix(in srgb, var(--ink) 20%, transparent) transparent; }
+  :where(*) { scrollbar-width: thin; }
+}
+
+/* ── Words and buttons ─────────────────────────────────── */
+.i { flex: none; display: block; }
+.hint, .muted { color: var(--muted); font-size: 13px; }
+/* What only a screen reader needs to hear. */
+.vh { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.link { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; font-weight: 550; color: var(--accent); &:hover { text-decoration: underline; text-underline-offset: 3px; } }
+
+/* Touch. What is pressed gives way at once and comes back softly. */
+.btn, .nav, .seg button, .switch button, .locator button, .kind-opt, .pick, #menu button, .todo-check, .round-add {
+  transition: scale var(--d2) var(--spring), background-color var(--d1), color var(--d1), border-color var(--d1), box-shadow var(--d2) var(--settle);
+}
+:is(.btn, .seg button, .round-add, .todo-check):active:not(:disabled) { scale: .95; transition-duration: 70ms; }
+:is(.nav, .kind-opt, .pick, .switch button, .locator button, #menu button):active { scale: .98; transition-duration: 70ms; }
+
+/* Buttons are round like the cards of the map. */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 7px; height: 36px; padding: 0 16px; border: 1px solid transparent; border-radius: 23px;
+  font-size: 13.5px; font-weight: 560; white-space: nowrap; text-decoration: none; color: var(--text); background: var(--raised); box-shadow: var(--rest), var(--edge), 0 0 0 1px var(--line);
+  &:hover { box-shadow: var(--lift), var(--edge), 0 0 0 1px var(--line-2); }
+  &:disabled { opacity: .45; cursor: not-allowed; }
+  &.primary { color: var(--on-accent); background: var(--accent); box-shadow: 0 1px 2px #0002, 0 12px 24px -14px var(--accent), inset 0 1px 0 #ffffff38;
+    &:hover { background: var(--accent-hover); box-shadow: 0 1px 2px #0002, 0 18px 30px -14px var(--accent), inset 0 1px 0 #ffffff4d; } }
+  &.accent { color: var(--accent-text); background: var(--accent-soft); box-shadow: 0 0 0 1px var(--accent-line); &:hover { background: var(--accent-soft-hover); box-shadow: 0 0 0 1px var(--accent); } }
+  &.ghost { color: var(--muted); background: transparent; box-shadow: none; &:hover { color: var(--text); background: var(--hover); } }
+  &.danger { color: var(--danger); }
+  &.danger-solid { color: #fff; background: #b23a4b; &:hover { background: #c24759; } }
+  &.small { height: 31px; padding: 0 13px; gap: 6px; font-size: 12.5px; }
+  &.big { height: 46px; padding: 0 24px; font: 600 17px/1 var(--board); letter-spacing: -.01em; }
+  &.icon-only { width: 36px; padding: 0; &.small { width: 31px; } }
+}
+.split { display: inline-flex;
+  .btn:first-child { border-radius: 23px 0 0 23px; }
+  .btn:last-child { width: 32px; border-radius: 0 23px 23px 0; border-left-color: color-mix(in srgb, var(--ink) 7%, transparent); }
+}
+.row-btns { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+/* A row of options. The chosen one lies on a small piece of silk, which slides over to the next (glide in core/ui.js). */
+.seg { display: inline-flex; gap: 2px; padding: 3px; border-radius: 23px; background: var(--well); box-shadow: var(--hollow), 0 0 0 1px var(--line);
+  button { position: relative; isolation: isolate; padding: 5px 12px; border-radius: 23px; font-size: 13px; font-weight: 550; text-align: center; white-space: nowrap; color: var(--muted); }
+  button:is(:hover, .on) { color: var(--text); }
+  button.on::before { content: ""; position: absolute; z-index: -1; inset: 0; border-radius: inherit; background: var(--raised); box-shadow: var(--rest), var(--edge), 0 0 0 1px var(--line); }
+}
+/* A sentence or an address to copy. */
+pre.copy { margin: 0; padding: 11px 13px; border: 1px solid var(--line); border-radius: 10px; font: 12px/1.55 ui-monospace, monospace; color: var(--soft); background: var(--sunken); white-space: pre-wrap; word-break: break-all; cursor: copy; transition: border-color .15s;
+  &:hover { border-color: var(--accent-line); }
+  &.example { min-width: 0; margin: 4px 0; font: 13.5px/1.55 var(--font); word-break: normal; overflow-wrap: anywhere; }
+}
+
+/* ── Signs ─────────────────────────────────────────────── */
+.k-topic { --k: var(--k-topic); } .k-note { --k: var(--k-note); } .k-document { --k: var(--k-document); } .k-source { --k: var(--k-source); }
+.k-finding { --k: var(--k-finding); } .k-question { --k: var(--k-question); } .k-decision { --k: var(--k-decision); } .k-task { --k: var(--k-task); }
+/* What an entry is, where it lies and who brought it (core/signs.js): the same few signs everywhere. */
+.kicon, .sign { flex: none; display: inline-grid; place-items: center; width: 26px; height: 26px; color: var(--k, var(--accent)); }
+.flame { overflow: visible; fill: var(--candle-glow); pointer-events: none; transform-origin: 50% 92%; .sign > & { width: 11px; height: 18px; } }
+.flame-heart { fill: #fff8e6; }
+.place { display: flex; min-width: 0; max-width: 100%; font-size: 12.5px; white-space: pre; color: color-mix(in srgb, var(--tone-ink) 82%, var(--text)); }
+.place-up, .place-in { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.place-up { flex: 0 1 auto; opacity: .8; }
+.place-in { flex: 0 0 auto; max-width: 100%; }
+.byline { font-size: 12.5px; white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--muted); }
+.by.lit { font-weight: 580; color: var(--candle); }
+/* A folder wears the colour of its topic (--h), a folder of projects the one chosen for it. */
+.fold { flex: none; --dye: var(--folder-title, var(--folder)); [style*="--h:"] & { --dye: var(--folder-title, var(--tone)); } }
+.fold-back { fill: color-mix(in oklab, var(--dye) 58%, var(--bg)); }
+.fold-front { fill: var(--dye); }
+
+/* ── Rows and headings ─────────────────────────────────── */
+/* The rows of the sidebar and the dashboard. --d is the depth of a row. */
+.ol-row { position: relative; display: flex; align-items: center; border-radius: var(--r-sm); transition: background-color var(--d1);
+  &:hover { background: var(--hover); }
+  &.sel { background: var(--raised); box-shadow: var(--rest), var(--edge); }
+}
+.ol-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 11px; height: 36px; padding: 0 11px 0 calc(11px + var(--d) * 22px); border-radius: var(--r-sm); font-size: 14px; color: var(--soft);
+  &:focus-visible { outline-offset: -2px; }
+  .folder > & { font-weight: 520; color: var(--text); }
+}
+.ol-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ol-chev { flex: none; display: grid; place-items: center; width: 16px; color: var(--faint); .i { transition: transform var(--d2) var(--spring); } .folder.open & .i { transform: rotate(90deg); } }
+
+.page-head { display: grid; gap: 8px; p { max-width: 72ch; font-size: 14.5px; line-height: 1.6; text-wrap: pretty; color: var(--muted); } }
+:is(.page-head, .cc-head, .tp-head) h1 { font: 400 clamp(31px, 3vw, 44px)/1.14 var(--board); letter-spacing: -.035em; text-wrap: balance; }
+/* The full stop of a title is a node of the logo. Only titles that Astwerk itself writes wear it, never the words of the person. */
+:is(.page-head, .cc-head) h1::after, .start-body:not([data-step=ai]) h2::after { content: ""; display: inline-block; width: .17em; height: .17em; margin-left: .1em; border-radius: .035em; background: var(--accent); }
+/* A line under a heading swells in the middle and thins out at both ends, like the branches of the map. */
+:is(.dash, .topic-page) .panel-head, .br-head, .tp-card h3, .set-card { position: relative;
+  &::after { content: ""; position: absolute; inset: auto 0 -2px; height: 4px; pointer-events: none; background: var(--line-3); mask: var(--stroke) center / 100% 100% no-repeat; }
+}
+/* The place you are in is underlined with the same thread, in colour. */
+:is(.switch, .cc-tabs) button { position: relative;
+  &::after { content: ""; position: absolute; inset: auto 11px 1px; height: 5px; transform-origin: 0 50%; background: var(--accent); mask: var(--mark) center / 100% 100% no-repeat; clip-path: inset(0 100% 0 0); transition: clip-path var(--d3) var(--settle); }
+  &.on::after { clip-path: inset(0); }
+  @media (forced-colors: active) { &.on { text-decoration: underline; } }
+}
+/* An empty place says one sentence. */
+:is(.br-empty, .ct-empty) { display: grid; justify-items: center; text-align: center; color: var(--muted);
+  p:first-of-type { font: 600 19px/1.4 var(--board); letter-spacing: -.02em; text-wrap: balance; color: var(--soft); }
+  .i { color: var(--faint); }
+}
+
+/* ── Loading, failed, empty or without preview ─────────── */
+.notice-state { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 22px 16px; font-size: 13px; text-align: center; color: var(--faint);
+  strong { font-weight: 600; color: var(--soft); }
+  &.error strong { color: var(--danger); }
+  &.loading { flex-direction: row; gap: 9px; }
+}
+.notice-spin { flex: none; width: 13px; height: 13px; border: 2px solid var(--line-2); border-top-color: var(--accent); border-radius: 50%; animation: notice-spin .8s linear infinite; }
+@keyframes notice-spin { to { transform: rotate(1turn); } }
+.notice-acts { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 4px; }
+/* A line at the foot of the page: something is being fetched, or the server cannot be reached. */
+.loading-line, .connection-lost { position: fixed; z-index: 79; left: 50%; bottom: calc(24px + var(--safe-bottom)); translate: -50% 0; width: max-content; max-width: calc(100vw - 24px); border-radius: 22px; background: var(--toast); box-shadow: 0 0 0 1px var(--line), var(--shadow); }
+.loading-line .notice-state { padding: 8px 14px; color: var(--soft); }
+.connection-lost { z-index: 80; bottom: calc(76px + var(--safe-bottom)); padding: 9px 18px; color: var(--danger-text); background: var(--danger-bg); box-shadow: inset 0 0 0 1px var(--danger-line), var(--shadow); }
+
+/* ── Menu ──────────────────────────────────────────────── */
+/* What appears grows from where it was asked for (--from), leaves the same way, only quicker, and turns
+   round in the middle if asked to. What is closed answers to nothing any more. */
+#menu { position: fixed; z-index: 60; min-width: 228px; max-width: calc(100vw - 16px); max-height: calc(100dvh - 16px); overflow: auto; overscroll-behavior: contain; padding: 7px; border-radius: 18px;
+  background: var(--raised); box-shadow: var(--shadow), var(--edge), 0 0 0 1px var(--line); transform-origin: var(--from, 100% 0); transition: opacity var(--d1), scale var(--d2) var(--spring), display var(--d1) allow-discrete;
+  &[hidden] { display: none; opacity: 0; scale: .97; pointer-events: none; }
+  @starting-style { &:not([hidden]) { opacity: 0; scale: .92; } }
+  button { display: flex; align-items: center; gap: 11px; width: 100%; min-height: 36px; padding: 6px 11px; border-radius: 11px; font-size: 14px; color: var(--soft);
+    .i { color: var(--muted); }
+    span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    &:is(:hover, :focus-visible) { outline: none; color: var(--text); background: var(--hover); }
+    &:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
+    &.danger, &.danger .i { color: var(--danger); }
+  }
+  hr { margin: 6px 11px; border: 0; border-top: 1px solid var(--line); }
+}
+
+/* ── Dialogs ───────────────────────────────────────────── */
+dialog { width: min(560px, calc(100vw - 32px)); padding: 0; border: 0; border-radius: 26px; color: var(--text); background: var(--panel); box-shadow: var(--shadow), var(--edge), 0 0 0 1px var(--line);
+  opacity: 0; translate: 0 8px; scale: .985; pointer-events: none; transition: opacity var(--d1), translate var(--d1), scale var(--d1), display var(--d1) allow-discrete, overlay var(--d1) allow-discrete;
+  &.wide { width: min(760px, calc(100vw - 32px)); }
+  /* A veil falls over the page behind it. */
+  &::backdrop { background: var(--backdrop); backdrop-filter: blur(7px) saturate(.8); opacity: 0; pointer-events: none; transition: opacity var(--d1), display var(--d1) allow-discrete, overlay var(--d1) allow-discrete; }
+  &[open] { opacity: 1; translate: 0; scale: 1; pointer-events: auto; transition: opacity var(--d2), translate var(--d3) var(--spring), scale var(--d3) var(--spring), display var(--d3) allow-discrete, overlay var(--d3) allow-discrete; }
+  &[open]::backdrop { opacity: 1; pointer-events: auto; transition-duration: var(--d2); }
+  @starting-style { &[open] { opacity: 0; translate: 0 22px; scale: .97; } &[open]::backdrop { opacity: 0; } }
+}
+#dialog { border-radius: 30px;
+  h3 { margin: 4px 0 -4px; font-size: 13px; font-weight: 600; color: var(--muted); }
+  .actions { flex-wrap: wrap; }
+  .error-box { font-weight: 600; color: var(--danger-text); }
+  pre.copy.example { padding: 11px 14px; border-color: var(--line); border-radius: 14px; font: 15px/1.45 var(--font); }
+}
+.dlg { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; padding: 30px; overflow-wrap: anywhere;
+  h2 { font: 600 27px/1.2 var(--board); letter-spacing: -.025em; }
+  > * { min-width: 0; }
+  > p { color: var(--soft); }
+  section { display: grid; gap: 6px; }
+  pre { max-height: 25vh; margin: 0; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+  textarea { resize: vertical; min-height: 120px; line-height: 1.55; }
+  .field { > * { min-width: 0; } :is(input, select, textarea) { font-size: 15px; color: var(--text); } }
+  .actions .btn { height: auto; min-height: 36px; padding-block: 7px; white-space: normal; }
+}
+.actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+.field { display: grid; gap: 6px; font-size: 12.5px; font-weight: 550; color: var(--muted); &[hidden] { display: none; } }
+.check { display: flex; align-items: flex-start; gap: 9px; font-size: 13px; color: var(--muted); cursor: pointer; input { margin-top: 3px; } }
+.error-box { font-size: 13px; color: var(--danger); }
+/* Something to choose from a list, with one or many answers. */
+.pick-list { display: grid; gap: 2px; max-height: 360px; margin: -4px -6px 0; padding: 2px 6px; overflow-y: auto; }
+.pick { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 9px; cursor: pointer;
+  &[hidden] { display: none; }
+  &:hover { background: var(--hover); }
+  &:has(input:checked) { background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent-line); }
+  span { display: grid; min-width: 0; }
+  b { font-size: 14px; font-weight: 580; .i { display: inline-block; margin-right: 4px; vertical-align: -2px; color: var(--tone-ink); } }
+  small { font-size: 12px; color: var(--tone-ink); }
+}
+
+/* ── Notices ───────────────────────────────────────────── */
+/* The name tag of a button (shell/hint.js): thread-fine, at once legible, never in the way. */
+#hint { position: fixed; inset: auto; max-width: min(300px, calc(100vw - 16px)); margin: 0; padding: 6px 11px 7px; border: 0; border-radius: 11px; font-size: 12.5px; font-weight: 520; line-height: 1.35; text-wrap: balance; color: var(--bg); background: var(--text); box-shadow: var(--lift);
+  pointer-events: none; opacity: 0; translate: 0 var(--rise, -4px); transition: opacity var(--d1), translate var(--d2) var(--settle), display var(--d1) allow-discrete, overlay var(--d1) allow-discrete;
+  &:popover-open { opacity: 1; translate: 0; }
+  &.quick { transition: none; }
+  @starting-style { &:popover-open { opacity: 0; translate: 0 var(--rise, -4px); } }
+}
+/* What floats arrives from below, never from nowhere. */
+#toast { position: fixed; z-index: 80; left: 50%; bottom: 26px; display: flex; align-items: center; gap: 14px; min-height: 46px; max-width: calc(100vw - 32px); padding: 11px 16px 11px 22px; border: 1px solid transparent; border-radius: 23px; font-size: 14px; background: var(--toast); box-shadow: var(--shadow), var(--edge), 0 0 0 1px var(--line);
+  transform: translate(-50%, 26px) scale(.97); opacity: 0; pointer-events: none; transition: opacity var(--d2), transform var(--d3) var(--spring);
+  &.show { transform: translate(-50%, 0); opacity: 1; pointer-events: auto; }
+  &.error { border-color: var(--danger-line); background: var(--danger-bg); }
+  &:popover-open { inset: auto auto 26px 50%; margin: 0; overflow: visible; color: inherit; }
+  button { padding: 4px 8px; border-radius: 7px; font-weight: 650; color: var(--accent); &:hover { background: color-mix(in srgb, var(--ink) 6%, transparent); } }
+}
+#drop-hint { position: fixed; z-index: 90; right: 50%; bottom: 24px; transform: translateX(50%); display: none; width: max-content; max-width: 90vw; padding: 10px 18px; border: 1px solid var(--accent); border-radius: 12px; font: 400 14px/1.2 var(--board); color: var(--accent-text); background: var(--panel);
+  box-shadow: inset 0 0 0 1.5px var(--accent), inset 0 0 90px color-mix(in srgb, var(--accent) 22%, transparent); pointer-events: none;
+  .dropping > & { display: grid; }
+}
+
+/* ── Small screens and fingers ─────────────────────────── */
+@media (pointer: coarse) {
+  /* On iOS smaller fields zoom the page on focus. */
+  @supports (-webkit-touch-callout: none) { :root { --touch-field: 16px; } }
+  input:not([type=checkbox], [type=radio]), textarea, select { font-size: 16px; }
+  /* A text button is as easy to hit as any other (WCAG 2.5.8 and some air). */
+  button.link { min-width: 32px; min-height: 32px; }
+  summary { padding-block: 6px; }
+}
+@media (max-width: 560px) {
+  .dlg .actions .btn, #menu button { min-height: 42px; }
+  .dlg { gap: 14px; padding: 20px; :is(input:not([type=checkbox], [type=radio]), select, textarea), .field :is(input, select, textarea) { font-size: 16px; } }
+}
+
+/* ── Movement ──────────────────────────────────────────── */
+@keyframes arise { from { opacity: 0; transform: translateY(22px) scale(.985); } 40% { opacity: 1; } }
+/* Day and night change like a lamp being turned, not like a switch (theme.js). */
+:root::view-transition { pointer-events: none; }
+:root::view-transition-old(root), :root::view-transition-new(root) { animation-duration: .5s; animation-timing-function: var(--settle); }
+/* Everything arrives at once, and nothing goes round for ever. "Calm" in the settings does the same without changing the system.
+   Even the shortest transition would leave a closed menu standing for two more frames. */
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; animation-delay: 0ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; } #app *, #menu, #dialog, #toast { transition: none !important; } }
+:root[data-motion=still] { *, *::before, *::after { animation-duration: .01ms !important; animation-delay: 0ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; } }

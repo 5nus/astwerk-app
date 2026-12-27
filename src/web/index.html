@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+  <meta name="color-scheme" content="dark light">
+  <meta name="theme-color" content="#100d15">
+  <title>Astwerk</title>
+  <script src="/theme.js"></script>
+  <link rel="icon" href="/astwerk.svg">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/icon-180.png">
+  <link rel="preload" href="/fonts/hanken-grotesk.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/klee-one.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/klee-one-regular.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/styles/base.css">
+  <link rel="stylesheet" href="/styles/shell.css">
+  <link rel="stylesheet" href="/styles/entry.css">
+  <link rel="stylesheet" href="/styles/viewer.css">
+  <link rel="stylesheet" href="/styles/sources.css">
+  <link rel="stylesheet" href="/styles/board.css">
+  <link rel="stylesheet" href="/styles/rooms.css">
+  <link rel="stylesheet" href="/styles/pages.css">
+  <link rel="stylesheet" href="/styles/control.css">
+  <link rel="stylesheet" href="/styles/journal.css">
+  <link rel="stylesheet" href="/styles/contents.css">
+  <link rel="stylesheet" href="/styles/settings.css">
+  <link rel="stylesheet" href="/styles/connect.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <div id="app">
+    <aside id="side" data-label="Projects"></aside>
+    <button type="button" class="side-dismiss" data-label="Close menu" data-act="close-side"></button>
+    <main id="main">
+      <button type="button" class="btn ghost global-toggle" data-act="open-side" data-text="Projects"></button>
+      <header id="top" hidden>
+        <div id="top-left"></div>
+        <div id="top-center"></div>
+        <div id="top-right"><div id="search-slot"></div><div id="top-more"></div></div>
+      </header>
+      <div id="view"></div>
+    </main>
+    <aside id="beside" class="sheet" data-label="Second view" hidden></aside>
+    <aside id="editor" class="sheet" data-label="Entry" hidden></aside>
+  </div>
+  <div id="menu" role="menu" hidden></div>
+  <dialog id="dialog"></dialog>
+  <div id="toast" role="status"></div>
+  <div id="drop-hint" aria-hidden="true"></div>
+</body>
+</html>

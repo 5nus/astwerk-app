@@ -1,0 +1,100 @@
+/* Sources and evidence in the sheet of an entry, the overview of all sources,
+   finding and merging duplicates, and what a template takes along. */
+:is(.unknown, .src-panel .unknown, .src-list .unknown) { font-style: italic; color: var(--faint); }
+
+/* ── In the sheet ──────────────────────────────────────── */
+.src-cite { display: grid; gap: 2px; font-size: 14.5px; color: var(--muted); b { font-weight: 600; color: var(--soft); } }
+:is(.src-panel summary > span, .src-panel dt, .ev-label) { font-size: 13px; color: var(--muted); }
+:is(.src-panel summary small, .ev-chip button span) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* What is known about a source: the short form, and everything once it is open. */
+.src-panel {
+  summary, dl { display: grid; grid-template-columns: var(--label) minmax(0, 1fr); gap: 0 8px; }
+  summary { grid-template-columns: var(--label) minmax(0, 1fr) 14px; align-items: baseline; width: auto; margin-inline: -8px; padding: 4px 8px; border-radius: 10px; transition: background-color var(--d1);
+    &:hover { background: var(--hover); }
+    > * { grid-area: 1 / 1; }
+    small { grid-column: 2; font-size: 14px; color: var(--text); }
+    .i { grid-column: 3; align-self: center; color: var(--faint); transition: rotate var(--d2) var(--spring); }
+  }
+  &[open] summary .i { rotate: 90deg; }
+  dl { row-gap: 5px; margin: 0; padding: 8px 0 14px; }
+  dt { line-height: 1.67; }
+  dd { margin: 0; overflow-wrap: anywhere; color: var(--text); }
+}
+.src-actions { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 0 12px var(--label); }
+
+/* What supports an entry, and how sure one may be of it. */
+.evidence { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px;
+  select { width: auto; height: 28px; margin: -2px 0 -2px -9px; padding: 0 28px 0 9px; border: 0; border-radius: 10px; font-size: 14px; color: var(--text); background-color: transparent; box-shadow: none;
+    &:hover { background-color: var(--hover); }
+    &:focus { box-shadow: 0 0 0 2px var(--accent); }
+  }
+}
+.ev-row { position: relative; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; min-height: 28px; padding-left: calc(var(--label) + 8px); }
+.ev-label { position: absolute; left: 0; top: 4px; width: var(--label); }
+:is(.ev-chip, .ev-chip button, .ev-add) { display: inline-flex; align-items: center; border-radius: 10px; }
+.ev-chip { max-width: 100%; margin-left: -6px; transition: background-color var(--d1);
+  &:is(:hover, :focus-within) { background: var(--hover); }
+  button { gap: 8px; min-width: 0; padding: 3px 8px 3px 6px; text-align: left; color: var(--text); > .i { color: var(--k-source); } }
+  .ev-remove { flex: none; padding: 6px 8px 6px 4px; color: var(--muted); &:hover { color: var(--danger-text); } > .i { color: inherit; } }
+}
+.ev-add { gap: 5px; padding: 3px 8px; font-size: 13px; color: var(--muted);
+  &:hover { color: var(--text); background: var(--hover); }
+  &[data-act=ev-add] { position: absolute; left: calc(var(--label) - 28px); top: 1px; justify-content: center; width: 26px; height: 26px; padding: 0; border-radius: 50%; }
+}
+/* These come when a hand or the keyboard is near, and are simply there under a finger. */
+@media (hover: hover) {
+  :is(.ev-remove, .ev-add) { opacity: 0; transition: opacity var(--d2) var(--settle), background-color var(--d1), color var(--d1), scale var(--d2) var(--spring); }
+  .ev-chip:is(:hover, :focus-within) .ev-remove, .ed-foot:is(:hover, :has(:focus-visible)) .ev-add { opacity: 1; }
+}
+
+/* ── Dialogs ───────────────────────────────────────────── */
+/* All sources and notes of a project stand here; what is out of sight costs nothing. */
+.ev-picks .pick:nth-child(n + 25) { content-visibility: auto; contain-intrinsic-block-size: auto 39px; }
+.dlg .field { textarea[data-bib] { min-height: 56px; } small { font-weight: 400; color: var(--faint); } }
+.src-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
+:is(.src-filters, .src-presets) { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.src-filters { [type=search] { flex: 1 1 100%; } select { flex: 1 1 130px; width: auto; min-width: 0; } }
+.src-presets { gap: 6px; :is(input, select) { flex: 1 1 155px; min-width: 0; max-width: 100%; } }
+:is(.src-check, .src-count) { font-size: 13px; color: var(--muted); }
+.src-check { display: inline-flex; align-items: center; gap: 8px; }
+.src-list { display: grid; gap: 1px; max-height: min(46vh, 420px); margin: 0 -10px; padding: 0; overflow: auto; list-style: none;
+  button { display: grid; gap: 2px; width: 100%; padding: 8px 10px; border-radius: var(--r-sm); text-align: left; transition: background-color var(--d1); &:hover { background: var(--hover); } }
+  b { font-weight: 600; overflow-wrap: anywhere; }
+  small { color: var(--muted); }
+}
+.src-empty { padding: 14px 2px; color: var(--muted); }
+
+dialog.wide:has(.mg-columns, .mg-list) { width: min(920px, calc(100vw - 24px)); }
+.mg-group { display: grid; gap: 8px; min-width: 0; h3 { margin: 0; font-size: 12.5px; } .pick-list { max-height: 220px; } }
+/* The icon of its kind and a title share a line. */
+:is(.mg-group .pick b, .mg-side h3, .mg-name b, .mg-url) { display: flex; align-items: center; gap: 6px; min-width: 0; > svg { flex: none; } }
+.mg-why { font-size: 12px; font-style: normal; color: var(--muted); overflow-wrap: anywhere; }
+.mg-verdict { color: var(--soft); }
+.mg-alert { color: var(--danger); }
+.mg-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.mg-side { display: grid; align-content: start; gap: 6px; min-width: 0; padding: 14px; border: 1px solid var(--line-2); border-radius: 16px;
+  &.keep { border-color: var(--accent-line); background: var(--accent-soft); }
+  h3 { margin: 0; font-size: 15px; overflow-wrap: anywhere; }
+  .muted { font-size: 12.5px; }
+}
+.mg-role { display: flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 650; color: var(--accent-text); }
+.mg-url { font-size: 12.5px; overflow-wrap: anywhere; }
+.mg-body { max-height: 28vh; padding-top: 8px; overflow: auto; border-top: 1px solid var(--line); font-size: 13.5px; overflow-wrap: anywhere; }
+.mg-options { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 12px 24px;
+  fieldset { display: grid; gap: 4px; min-width: 0; margin: 0; padding: 0; border: 0; }
+  legend { margin-bottom: 4px; padding: 0; font-size: 12.5px; font-weight: 600; color: var(--muted); }
+  label { display: flex; align-items: baseline; gap: 8px; overflow-wrap: anywhere; }
+}
+.mg-plan { display: grid; gap: 4px; margin: 0; padding-left: 18px; font-size: 13px; color: var(--soft); }
+.mg-list { display: grid; gap: 10px; max-height: 52vh; overflow: auto;
+  h3 { margin: 4px 0 0; }
+  ul { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+}
+.mg-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)) auto; align-items: center; gap: 6px 14px; padding: 10px 12px; border: 1px solid var(--line-2); border-radius: var(--r-sm);
+  .mg-why { grid-column: 1 / 3; }
+  button { grid-area: 1 / 3 / 3; }
+}
+.mg-name { display: grid; min-width: 0; overflow-wrap: anywhere; b { font-weight: 580; } small { font-size: 12px; color: var(--muted); } }
+@media (max-width: 640px) { :is(.mg-columns, .mg-pair) { grid-template-columns: minmax(0, 1fr); } .mg-pair > :is(.mg-why, button) { grid-area: auto; } }
+
+.check-line { display: flex; align-items: flex-start; gap: 10px; font-size: 14px; input { margin-top: 2px; } small { display: block; margin-top: 2px; font-size: 12.5px; color: var(--muted); } }
