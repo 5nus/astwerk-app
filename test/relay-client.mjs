@@ -63,7 +63,8 @@ export async function chat(t, base, access) {
   const transport = new StreamableHTTPClientTransport(new URL(base + "/mcp"), { requestInit: { headers: { authorization: "Bearer " + access } } });
   await client.connect(transport);
   t?.after(() => client.close());
-  const call = (name, args = {}) => client.callTool({ name, arguments: args });
+  /** ChatGPT gives each conversation a number and names it with every call. */
+  const call = (name, args = {}, conversation) => client.callTool({ name, arguments: args, ...(conversation && { _meta: { "openai/session": conversation } }) });
   const use = async (...args) => {
     const result = await call(...args);
     assert.ok(!result.isError, result.content[0].text);

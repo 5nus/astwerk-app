@@ -92,7 +92,7 @@ function describe(app) {
         detail: app.canRefresh && t("Refresh the local Astwerk plugin here or in ChatGPT. Your project permissions stay the same."), next: pendingStep(app),
         buttons: [app.canRefresh && button("connect-app", app, t("Refresh plugin"), { primary: true, data: html`data-way="refresh"` }), button("cancel-app", app, t("Cancel"))] };
       return { tone: "warn", label: installed ? t("Waiting for {app}", who) : t("Prepared · desktop app not detected"),
-        detail: !installed && t("Using the browser? You can cancel this permission and use copy and paste above."),
+        detail: !installed && t("Using the browser? You can cancel this permission and use copy and paste below."),
         next: pendingStep(app),
         buttons: [installed && (!entry || kind === "plugin" && !app.pluginCopy) && button("connect-app", app, t("Open again"), { primary: true, data: html`data-again` }), kind === "extension" && !entry && installed && button("connect-app", app, t("Set up without the extension"), { data: html`data-way="entry"` }), button("cancel-app", app, t("Cancel"))] };
     }
@@ -176,16 +176,21 @@ function browserSection() {
   const project = browserProject === 0 ? null : S.projects.find(({ id }) => id === browserProject) ?? lastProject();
   const canChoose = project?.items > 0 && project.aiAccess !== "none";
   return section("browser", t("In the browser"), html`
-    ${state?.publicUrl && !failure ? html`${webChat()}<h3>${t("Copy and paste with any chat")}</h3>`
-      : lead(t("ChatGPT and Claude on the web cannot open local projects. You decide what to paste into the chat. No connection or permission is needed."))}
-    <ol class="chat-steps">
-      <li><div>${t("Open your chat and sign in there.")}${browserChats()}</div></li>
-      <li><div>${t("Ask a question, then copy the reply.")} ${canChoose && html`<button type="button" class="link" data-act="browser-prompt" data-id="${project.id}">${t("Choose texts from “{project}” for a prompt", { project: projectLabel(project) })}</button>`}</div></li>
-      <li><div>${t("Paste the reply here and check the preview before saving.")}
-        <div class="row-btns">${!!S.projects.length && html`<select id="chat-project" aria-label="${t("Destination project")}">${S.projects.map(({ id, name }) => html`<option value="${id}" ${project?.id === id && "selected"}>${projectLabel({ id, name })}</option>`)}
-          <option value="0" ${!project && "selected"}>${t("New project")}</option></select>`}
-          <button type="button" class="btn small primary" data-act="browser-paste" data-id="${project?.id ?? 0}">${t("Paste reply")}</button></div></div></li>
-    </ol>`);
+    ${state?.publicUrl && !failure && webChat()}
+    <div class="chat-fallback">
+      <details class="manual"><summary>${t("Copy and paste with any chat")}</summary>
+        ${(!state?.publicUrl || failure) && lead(t("ChatGPT and Claude on the web cannot open local projects. You decide what to paste into the chat. No connection or permission is needed."))}
+        <ol class="chat-steps">
+          <li><div>${t("Open your chat and sign in there.")}${browserChats()}</div></li>
+          <li>${t("Ask a question, then copy the reply.")}</li>
+          <li>${t("Paste the reply here and check the preview before saving.")}</li>
+        </ol>
+      </details>
+      ${canChoose && html`<button type="button" class="link" data-act="browser-prompt" data-id="${project.id}">${t("Choose texts from “{project}” for a prompt", { project: projectLabel(project) })}</button>`}
+      <div class="row-btns">${!!S.projects.length && html`<select id="chat-project" aria-label="${t("Destination project")}">${S.projects.map(({ id, name }) => html`<option value="${id}" ${project?.id === id && "selected"}>${projectLabel({ id, name })}</option>`)}
+        <option value="0" ${!project && "selected"}>${t("New project")}</option></select>`}
+        <button type="button" class="btn small" data-act="browser-paste" data-id="${project?.id ?? 0}">${t("Paste reply")}</button></div>
+    </div>`);
 }
 document.addEventListener("change", ({ target }) => {
   if (target.id !== "chat-project") return;
@@ -249,15 +254,14 @@ const failed = () => html`<section class="set-card" role="alert"><h2>${t("Connec
 function content() {
   const assistant = assistantAvailable && assistantCard();
   if (!connectionsAvailable) return html`${accessSection()}${assistant}`;
-  if (failure) return html`${browserSection()}${failed()}${accessSection()}${assistant}`;
+  if (failure) return html`${failed()}${browserSection()}${accessSection()}${assistant}`;
   if (!state) return html`<section class="set-card" aria-busy="true">${lead(t("Loading connections …"))}</section>${assistant}`;
   const { direct, others } = Object.groupBy(state.apps, ({ id }) => (DIRECT[id] ? "direct" : "others"));
-  const subscriptions = others.some(({ id, canWrite }) => (id === "codex" || id === "claude-code") && canWrite);
-  return html`${browserSection()}${subscriptions && assistant}${directSection(direct)}${localSection(others)}${!subscriptions && assistant}${grantsSection()}${accessSection()}${flowSection()}${talking()}${strangers()}`;
+  return html`${directSection(direct)}${localSection(others)}${assistant}${browserSection()}${grantsSection()}${accessSection()}${flowSection()}${talking()}${strangers()}`;
 }
 const page = () => html`<div class="settings" data-page="integrations"><header class="page-head"><h1>${t("Your AI")}</h1>
   <p>${connectionsAvailable ? t("Where do you use your AI?") : t("Decide here which AI may read your projects.")}</p>
-  ${connectionsAvailable && html`<div class="set-index">${[["browser", t("In the browser")], ...(assistantAvailable ? [["assistant", t("AI in Astwerk")]] : []), ["direct", t("Desktop apps")], ["local", t("Terminal and editors")], ["access", t("Access")]].map(([key, title]) =>
+  ${connectionsAvailable && html`<div class="set-index">${[["direct", t("Desktop apps")], ["local", t("Terminal and editors")], ...(assistantAvailable ? [["assistant", t("AI in Astwerk")]] : []), ["browser", t("In the browser")], ["access", t("Access")]].map(([key, title]) =>
     html`<button class="link" type="button" data-act="show-connection" data-key="${key}">${title}</button>`)}</div>`}</header>
   ${content()}</div>`;
 
@@ -393,6 +397,7 @@ Object.assign(ACTIONS, {
   "show-connection": ({ dataset: { key } }) => {
     const heading = $(`[data-section="${key}"] h2`, place);
     if (!heading) return;
+    if (key === "browser" && !state?.publicUrl) $(".chat-fallback details", place).open = true;
     heading.tabIndex = -1;
     heading.focus({ preventScroll: true });
     heading.scrollIntoView({ block: "start" });

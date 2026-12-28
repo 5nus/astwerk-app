@@ -1,5 +1,6 @@
 // An explicit per-project grant belongs to the tested assistant on this
 // computer. No grant, queue or preview travels with a project export.
+import { assistantGuidance } from "./guidance.mjs";
 import { randomUUID } from "node:crypto";
 import { arrange, excerpts } from "./assistant-filing.mjs";
 import { epoch, saveGrant } from "./assistant-queue.mjs";
@@ -69,7 +70,7 @@ export function inboxAssistant(db, { configuration, granted, run, cancel, busy, 
     const base = { rev, generation, restore: db.generation() }, check = () => guard(id, base, useModel);
     const pool = db.read(() => { check(); return catalogue(db, id); });
     const rows = pool.inbox.slice(offset, offset + PAGE).map(pool.matchTask);
-    if (useModel && needsHelp(rows)) await run(id, check, ask => arrange(pool, rows, [], ask));
+    if (useModel && needsHelp(rows)) await run(id, check, ask => arrange(pool, rows, [], ask, assistantGuidance(db, id)));
     check();
     const token = randomUUID();
     for (const [key, plan] of plans) if (plan.until <= Date.now()) plans.delete(key);
@@ -125,7 +126,7 @@ export function inboxAssistant(db, { configuration, granted, run, cancel, busy, 
         await run(id, check, async ask => {
           const uploads = await excerpts(db, id, pool, files, base.grant.uploads, check);
           sources = new Set(uploads.map(entry => entry.id));
-          if (uploads.length || needsHelp(rows)) review = await arrange(pool, rows, uploads, ask);
+          if (uploads.length || needsHelp(rows)) review = await arrange(pool, rows, uploads, ask, assistantGuidance(db, id));
         });
       }
       db.write(() => {

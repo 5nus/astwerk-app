@@ -2,13 +2,14 @@
 // topic. A document gets the larger part of the window. Where a text comes
 // from stands under its place, what it rests on and is linked to below it,
 // like the notes of a book.
-import { $, ACTIONS, S, draw, go, html, icon, isTopic, item, linkStrip, publicView, render as redraw, stateLabel, t, tc, toast, topicsOfTask, trail, update, viewerKind } from "../core.js";
+import { $, ACTIONS, S, draw, go, html, icon, isTopic, item, linkStrip, publicView, render as redraw, t, tc, toast, topicsOfTask, trail, update, viewerKind } from "../core.js";
 import { blockTop, textareaTop } from "../core/outline.js";
 import { here } from "../parts.js";
 import { withoutBasis } from "../../shared/basis.mjs";
 import { basisStrip } from "./basis.js";
 import { startOf } from "./cursor.js";
 import { fileChanged, flush, rescue } from "./drafts.js";
+import { descriptionBlock } from "./descriptions.js";
 import { fieldsView } from "./fields.js";
 import { canWriteFile, editFile, fileActions, media, mountFile, outline, saveFile, typedFile, writing } from "./file.js";
 import { addressField, byline, kindSign, part, pinTool, read, readTool, scrollerOf, sheet, show, stateLine, textFields, titleField, tool, write, writeTool } from "./pane.js";
@@ -22,10 +23,7 @@ export const canEdit = (i) => !publicView && (!i.file || canWriteFile(i));
 
 // ── The sheet ───────────────────────────────────────────────
 
-function status({ kind, status: now }) {
-  if (kind === "task") return html`<button type="button" class="ed-check ${now === "done" && "on"}" data-act="ed-toggle" aria-pressed="${now === "done"}">${icon("check", 13)}<span>${now === "done" ? tc("status", "Done") : tc("status", "Open")}</span></button>`;
-  return ["question", "decision"].includes(kind) && html`<select id="ed-status" class="ed-status" aria-label="${tc("question", "Status")}">${["open", "active", "done"].map((each) => html`<option value="${each}" ${now === each && "selected"}>${stateLabel(kind, each)}</option>`)}</select>`;
-}
+const status = ({ kind, status: now }) => kind === "task" && html`<button type="button" class="ed-check ${now === "done" && "on"}" data-act="ed-toggle" aria-pressed="${now === "done"}">${icon("check", 13)}<span>${now === "done" ? tc("status", "Done") : tc("status", "Open")}</span></button>`;
 /** Writing is offered in words, not only by a click into the text. Tasks have it at their description. */
 function writers(i, pane) {
   if (publicView || i.kind === "task") return false;
@@ -43,7 +41,7 @@ function path({ id, kind, parent }) {
     return long ? [step("ed-topic", ancestors[0].title, "", ancestors[0].id), between("…"), ...steps] : steps;
   }
   const { assignments, folders } = S.data.todos, mine = assignments[id] ?? [];
-  return [step("td-assign", mine.length ? folders.filter((folder) => mine.includes(folder.id)).map(({ name }) => name).join(" · ") : t("Inbox"), html`title="${t("Assign folders")}"`), between("·"),
+  return [step("td-assign", mine.length ? folders.filter((folder) => mine.includes(folder.id)).map(({ name }) => name).join(" · ") : t("Assign folders"), html`title="${t("Assign folders")}"`), between("·"),
     step("task-topics", topicsOfTask(id).map(({ title }) => title).join(", ") || t("Assign topic"), html`class="ed-topics" title="${t("Assign topics")}"`)];
 }
 function lead(i) {
@@ -52,13 +50,13 @@ function lead(i) {
     ${!(S.data.guide && i.parent === null) && html`<button type="button" class="ed-tree" data-act="show-in-tree" data-id="${i.id}" title="${label}" aria-label="${label}">${icon("tree", 14)}</button>`}</nav>${byline(i)}</div>`;
 }
 function content(i, pane) {
-  const { sources, present, viewer } = here, address = addressField(pane, i);
-  return html`${lead(i)}${titleField(pane)}${sources.reference(i)}${!i.file && [address, viewer.linkCard(i)]}${media(i, pane)}
+  const { sources, present, viewer } = here, address = addressField(pane, i), fields = fieldsView(i);
+  return html`${lead(i)}${titleField(pane)}${sources.reference(i)}${!i.file && [address, viewer.linkCard(i)]}${descriptionBlock(i)}${media(i, pane)}
     ${i.kind === "task" && html`<div class="ed-description" data-key="description"><h3>${t("Description")}</h3><button type="button" data-act="ed-write">${icon("edit", 14)} ${t("Edit")}</button><button type="button" data-act="ed-read" ${!i.body.trim() && "disabled"}>${icon("document", 14)} ${t("Preview")}</button></div>`}
     ${present.deckStrip(i)}${!i.file && html`<div class="ed-outline-slot body" data-key="outline"></div>`}${textFields(pane, i)}
     <div class="ref-help" data-key="help"><button type="button" class="link" data-act="insert-reference">${tc("feature", "Reference")}</button> ${t("or enter [[Title]]")}</div>
-    <div class="ed-foot" data-key="foot">${i.file && address}${sources.sourcePanel(i)}${fieldsView(i)}${sources.evidencePanel(i)}${linkStrip(i.id, (link) => sources.isEvidence(i, link))}${basisStrip(i)}${
-      !i.metadata?.some(({ value }) => value) && html`<button type="button" class="link ed-add-field" data-act="fields" data-id="${i.id}">${t("Add field")}</button>`}</div>`;
+    <div class="ed-foot" data-key="foot">${i.file && address}${sources.sourcePanel(i)}${fields}${linkStrip(i.id)}${basisStrip(i)}${
+      !fields && html`<button type="button" class="link ed-add-field" data-act="fields" data-id="${i.id}">${t("Add field")}</button>`}</div>`;
 }
 
 let later;
@@ -86,7 +84,6 @@ const pane = sheet("ed", el, {
 fileActions(pane);
 drawable(el, () => closeEditor());
 el.addEventListener("input", (e) => typedFile(e, pane));
-el.addEventListener("change", async ({ target }) => { if (target.id === "ed-status" && !await update(pane.id, { status: target.value })) show(pane, item(pane.id)); });
 
 export function render(again = false) {
   rescue();

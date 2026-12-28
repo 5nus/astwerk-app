@@ -92,7 +92,11 @@ async function connections(app, page, api, document) {
   await page.reload();
   await page.locator("[data-section=browser]").waitFor();
   assert.equal(await page.locator("[data-app-card][data-state=wartet]").count(), 2);
-  for (const link of await page.locator("[data-section=browser] a").all()) await link.click();
+  assert.equal(await page.locator(".set-index button").first().getAttribute("data-key"), "direct");
+  const manual = page.locator("[data-section=browser] .chat-fallback details");
+  assert.equal(await manual.locator("ol").isVisible(), false);
+  await manual.locator("summary").click();
+  for (const link of await manual.locator("a").all()) await link.click();
   assert.deepEqual(await app.evaluate(() => globalThis.targets), ["https://chatgpt.com/", "https://claude.ai/new"]);
   for (const provider of ["codex", "claude"]) {
     await page.locator(`[data-subscription="${provider}"]`).click();

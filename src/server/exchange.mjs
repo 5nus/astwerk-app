@@ -7,7 +7,8 @@ import { blobSize, readBlob, storeBytes } from "./blobs.mjs";
 import { now } from "./database.mjs";
 import { UserError } from "./errors.mjs";
 import { identify, nameForMime } from "./file-types.mjs";
-import { PERSON, addItem, checkSuccessors, link, separatePositions } from "./items.mjs";
+import { CERTAINTY, keepNotes, settled } from "./former-kinds.mjs";
+import { PERSON, addItem, link, separatePositions } from "./items.mjs";
 import { IMPORT_LIMIT, JSON_LIMIT, MiB, alpha, checkEntries, checkFile, checkLinks, checkQuota } from "./limits.mjs";
 import { createProject, project as projectOf, saveScratchpad, scratchpad } from "./projects.mjs";
 import { sha } from "./timeline.mjs";
@@ -16,6 +17,8 @@ import { isObject, text } from "./values.mjs";
 import { remapMentions } from "../shared/references.mjs";
 
 const PAD_LENGTH = 100_000, VISION_LENGTH = 16_000;
+/** The type of a file as an import may name it. Applications read it, so it holds nothing else. */
+const MIME = /^[\w.+-]+\/[\w.+-]+$/, UNKNOWN = "application/octet-stream";
 export function visionText(value) {
   if (typeof value !== "string" || value.length > VISION_LENGTH || value.includes("\0") || !value.isWellFormed()) throw new UserError("Vision muss gültiger Text mit maximal 16000 Zeichen sein.");
   return value;
@@ -23,7 +26,11 @@ export function visionText(value) {
 
 /** A project as a document, still without the contents of its files. */
 export const projectData = (db, id) => db.read(() => {
-  const { project, items, links, todos } = board(db, id), { vision } = db.get("SELECT vision FROM projects WHERE id = ?", project.id), { body } = scratchpad(db, project.id);
+  const { project, todos, ...content } = board(db, id), current = settled(content);
+  // Only if on-disk conversion failed and new IDs are needed. Keep the
+  // original records for the importer, which can allocate the extra notes.
+  const { items, links } = current.notes?.length ? content : current;
+  const { vision } = db.get("SELECT vision FROM projects WHERE id = ?", project.id), { body } = scratchpad(db, project.id);
   return { format: "astwerk", version: 1, exported: now(), project: { name: project.name, created: project.created, updated: project.updated, aiAccess: project.aiAccess, ...(project.archived && { archived: project.archived }), ...(vision && { vision }), ...(body && { scratchpad: body }) }, items, links, todos };
 });
 
@@ -78,11 +85,11 @@ export function filesOf(files) {
 }
 
 /** A hosted account checks what an export may cost, and what its files really are. */
-function checkHosted(data, files) {
-  checkEntries(data.items.length);
-  checkLinks(data.links.length);
+function checkHosted(data, files, notes = []) {
+  checkEntries(data.items.length + notes.length);
+  checkLinks(data.links.length + notes.length);
   const { files: contents, ...rest } = data;
-  const size = Object.values(contents ?? {}).reduce((sum, file) => sum + (Buffer.isBuffer(file) ? file.length : Buffer.byteLength(String(file))), Buffer.byteLength(JSON.stringify(rest)));
+  const size = Object.values(contents ?? {}).reduce((sum, file) => sum + (Buffer.isBuffer(file) ? file.length : Buffer.byteLength(String(file))), Buffer.byteLength(JSON.stringify(rest)) + (notes.length ? Buffer.byteLength(JSON.stringify(notes)) : 0));
   if (size > IMPORT_LIMIT) throw new UserError("Ein Projektimport darf höchstens 10 MiB groß sein.", 413);
   const types = new Map();
   for (const { file, fileName, mime } of data.items.filter((entry) => entry?.file != null && !types.has(entry.file))) {
@@ -149,16 +156,24 @@ function checkRecords(data, fromAI) {
     if (entry.mime != null) text(entry.mime, "MIME", 200);
     if (entry.file != null && (typeof entry.file !== "string" || !/^[a-f0-9]{64}$/.test(entry.file))) throw invalid();
     if (entry.position != null && (!Number.isSafeInteger(entry.position) || entry.position < 0)) throw invalid();
+    if (entry.certainty != null && !CERTAINTY.includes(entry.certainty)) throw invalid();
     if (entry.successor != null && (!Number.isSafeInteger(entry.successor) || entry.successor < 1)) throw invalid();
     if (entry.review !== undefined && typeof entry.review !== "boolean") throw invalid();
     if (!fromAI) checkDates(entry);
   }
 }
 
-export function importProject(db, data, { actor = PERSON, grant = null, fromAI = false, batch = null } = {}) {
+/** The very same conversion for the archive preview, its receipt and the import. */
+export function importContent(data, fromAI = false) {
   if (data?.format !== "astwerk" || data.version !== 1 || !Array.isArray(data.items) || !Array.isArray(data.links)) throw new UserError("Keine Astwerk-Exportdatei (Version 1)");
   checkRecords(data, fromAI);
-  const files = filesOf(data.files), types = alpha() ? checkHosted(data, files) : new Map(), given = data.project ?? {};
+  return settled(data);
+}
+
+export function importProject(db, data, { actor = PERSON, grant = null, fromAI = false, batch = null } = {}) {
+  const { items, links, notes } = importContent(data, fromAI);
+  data = { ...data, items, links };
+  const files = filesOf(data.files), types = alpha() ? checkHosted(data, files, notes) : new Map(), given = data.project ?? {};
   const referenced = new Set(data.items.map((entry) => entry?.file).filter(Boolean));
   if (files.keys().some((key) => !referenced.has(key))) throw new UserError("Export enthält nicht zugeordnete Dateien.");
   const pad = text(given.scratchpad ?? "", "Kritzelblock", PAD_LENGTH), ids = new Map();
@@ -181,9 +196,9 @@ export function importProject(db, data, { actor = PERSON, grant = null, fromAI =
       const { file } = entry;
       if (file != null && !files.has(file)) throw new UserError(data.fileRefs
         ? "Diese Datei verweist auf Anhänge im ZIP-Export. Bitte die ganze ZIP-Datei importieren." : `Datei zu „${entry.title}“ fehlt im Export`);
-      const { title, body, kind, status, url, origin, review, bibliography, certainty, metadata, mime = null, fileName } = entry, type = types.get(file);
-      const created = addItem(db, project, { title, body, kind, status, url, file, fileName: type ? nameForMime(fileName, type) : fileName, mime: type ?? mime,
-        bibliography, certainty, metadata, parent: null, origin: fromAI ? actor : origin ?? "Import" }, { actor, log: false, review: fromAI || !!review });
+      const { title, body, kind, status, url, origin, review, bibliography, metadata, mime = null, fileName } = entry, type = types.get(file);
+      const created = addItem(db, project, { title, body, kind, status, url, file, fileName: type ? nameForMime(fileName, type) : fileName, mime: type ?? (mime === null || MIME.test(mime) ? mime : UNKNOWN),
+        bibliography, metadata, parent: null, origin: fromAI ? actor : origin ?? "Import" }, { actor, log: false, review: fromAI || !!review });
       if (!fromAI) restoreDates(db, "items", created.id, entry);
       ids.set(entry.id, created.id);
       if (batch) {
@@ -193,19 +208,18 @@ export function importProject(db, data, { actor = PERSON, grant = null, fromAI =
       }
     }
     checkTree(data.items);
-    for (const { id, parent, position, successor, body = "" } of data.items) {
-      // A successor that is not part of the export is left out.
-      db.run("UPDATE items SET parent_id = ?, position = ?, successor_id = ?, body = ? WHERE id = ?", ids.get(parent) ?? null,
-        Number.isSafeInteger(position) && position >= 0 ? position : null, ids.get(successor) ?? null, batch ? body : text(remapMentions(text(body, "Text"), ids), "Text"), ids.get(id));
+    for (const { id, parent, position, body = "" } of data.items) {
+      db.run("UPDATE items SET parent_id = ?, position = ?, body = ? WHERE id = ?", ids.get(parent) ?? null,
+        Number.isSafeInteger(position) && position >= 0 ? position : null, batch ? body : text(remapMentions(text(body, "Text"), ids), "Text"), ids.get(id));
     }
-    checkSuccessors(db, project);
     for (const edge of data.links) {
       if (!ids.has(edge?.from) || !ids.has(edge?.to)) throw new UserError("Verbindung verweist auf fehlenden Eintrag");
       link(db, ids.get(edge.from), ids.get(edge.to), edge.relation, { actor, log: false });
     }
     db.run("UPDATE projects SET todos = ? WHERE id = ?", JSON.stringify(importTodos(data.todos ?? legacyTodos(data.items), ids, data.items)), project);
     separatePositions(db, project);
-    db.touch(project, actor, `${data.items.length} Einträge importiert`);
+    keepNotes(db, project, notes, id => ids.get(id));
+    db.touch(project, actor, `${data.items.length + (notes?.length ?? 0)} Einträge importiert`);
     if (!fromAI) restoreDates(db, "projects", project, given);
     return projectOf(db, project);
   });

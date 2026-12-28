@@ -52,7 +52,7 @@ export function lay(stage, map) {
 export function compass({ areas }, framing) {
   // Known by their names: one never becomes the other under somebody's finger.
   const choice = (act, view, sign, label) => html`<button type="button" id="to-${act}" data-act="${act}" aria-pressed="${framing === view}">${sign}${label}</button>`;
-  return html`${choice("map-home", "map", icon("tree", 16), t("Mind map"))}${areas.length === 1 ? choice("areas-manage", "landscape", icon("plus", 16), t("Add area"))
+  return html`${choice("map-home", "map", icon("tree", 16), t("Mind map"))}${areas.length === 1 ? choice("configure-areas", "landscape", icon("plus", 16), t("Add area"))
     : choice("landscape", "landscape", html`<svg width="20" height="16" viewBox="0 0 24 16" aria-hidden="true"><g fill="currentColor"><circle cx="4" cy="8" r="2.4"/><circle cx="12" cy="3" r="2.4"/><circle cx="12" cy="13" r="2.4"/><circle cx="20" cy="8" r="2.4"/></g></svg>`, tc("feature", "Workspaces"))}`;
 }
 

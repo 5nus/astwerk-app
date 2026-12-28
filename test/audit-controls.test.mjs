@@ -39,6 +39,18 @@ const rejected = (status, code, action, matches) => error => {
   return true;
 };
 
+test("a project grant answers a hidden entry exactly as it answers a missing one", async t => {
+  const { db, id: project, add } = setup(t), visible = add("Visible");
+  const hidden = addItem(db, createProject(db, "Elsewhere").id, { title: "Hidden", kind: "note" });
+  const only = [db.get("SELECT remote_key FROM projects WHERE id = ?", project).remote_key];
+  for (const writes of [false, true]) {
+    const read = id => invoke(aiCaller(db, { only, writes }), OPERATIONS.find(op => op.name === "get_item"), { project, id }, { actor: "Audit (MCP)" });
+    assert.equal((await read(visible.id)).title, "Visible");
+    for (const id of [hidden.id, 999999])
+      await assert.rejects(read(id), rejected(404, "INVALID_INPUT", "correct_input", new RegExp(`^Eintrag #${id} nicht gefunden$`)));
+  }
+});
+
 test("M01.1: stale MCP changes report the current revision and leave a newer edit intact", async t => {
   const { db, add, rev, call } = setup(t), first = add("First");
   const now = updateItem(db, first.id, { body: "Newer" }), at = rev();
@@ -52,6 +64,26 @@ test("M01.1: stale MCP changes report the current revision and leave a newer edi
   assert.equal(item(db, first.id).body, "Newer");
   await write(now.item_revision);
   assert.equal(item(db, first.id).body, "Other");
+});
+
+test("a task that somebody is working on, or has recorded work on, never disappears in another one", async t => {
+  const { db, id, add, rev, call } = setup(t), [taken, free, planned] = ["Take", "Free", "Plan"].map(title => add(title, { kind: "task" })), secret = "a".repeat(64);
+  const step = (task, action, more = {}, name = "task_claim") => call(name, { id: task.id, secret, action, expected_revision: item(db, task.id).item_revision, expected_work_revision: workState(db, task.id).work_revision, ...more });
+  const merge = (from, into) => call("apply_project_changes", { project: id, expected_revision: rev(), operations: [{ op: "merge", id: from.id, into: into.id }] });
+  await step(taken, "claim", { critical: true });
+  await assert.rejects(merge(taken, free), { status: 400, message: /Arbeitsstand gespeichert, der dabei verloren ginge\. Führe die andere Aufgabe in diese zusammen/ });
+  await step(planned, "claim");
+  await step(planned, "plan", { plan: { criteria: [{ text: "It holds." }] } }, "task_progress");
+  await step(planned, "release");
+  await assert.rejects(merge(planned, taken), { status: 400, message: /Zu beiden Aufgaben ist ein Arbeitsstand gespeichert/ });
+  // The other way round nothing is lost, and work that left nothing behind is no obstacle.
+  await merge(free, taken);
+  assert.ok(workState(db, taken.id).claim);
+  const [tried, last] = ["Tried", "Last"].map(title => add(title, { kind: "task" }));
+  await step(tried, "claim");
+  await step(tried, "release");
+  await merge(tried, last);
+  assert.deepEqual(items(db, id).map(({ title }) => title), ["Take", "Plan", "Last"]);
 });
 
 test("M01.2: undo never rewinds edits made after the change set", t => {
@@ -142,4 +174,76 @@ test("M01.9: same-size corruption is refused before a reader receives the file",
   changed[changed.length - 1] ^= 1;
   fs.writeFileSync(blobPath(db, file.file), changed);
   assert.throws(() => readBlob(db, file), { status: 500, code: "INTERNAL_ERROR", message: /Prüfsumme/ });
+});
+test("temporary workspaces stay separate, including stale targets, deleted topics, expiry and project boundaries", async t => {
+  const { db, id: project, call, rev, add } = setup(t);
+  const a = add("Design", { kind: "topic" }), b = add("Colours", { kind: "topic", parent: a.id }), note = add("Text");
+  const other = createProject(db, "Other"), foreign = addItem(db, other.id, { kind: "topic", title: "Materials" });
+  const view = fields => call("inspect_project", { project, view: "temporary", ...fields });
+  const write = fields => call("temporary_workspace", { project, ...fields });
+  const space = (name, topic, fields) => write({ op: "create_workspace", name, topic, expected_revision: listTemporary(db, project).revision, ...fields });
+  const before = rev(), initial = addTemporary(db, project, { body: "Existing draft" });
+  await assert.rejects(space("Outside", foreign.id), /Themenast/);
+  await assert.rejects(space("Invalid", note.id), /Themenast/);
+  await assert.rejects(space("Two", [a.id, b.id]), /topic muss eine ganze Zahl sein/);
+  const { workspace: x, workspace_revision } = await space("Presentation", a.id);
+  const { workspace: y } = await space("Samples", b.id);
+  await assert.rejects(space("  SAMPLES ", a.id), /Namen/);
+  await assert.rejects(space("Stale", a.id, { expected_revision: workspace_revision }), /geändert/);
+  await assert.rejects(write({ op: "add", project: other.id, body: "Invalid", workspace: x }), /nicht gefunden/);
+  assert.equal(listTemporary(db, other.id).items.length, 0);
+  const draft = await write({ op: "add", workspace: x, body: "An outline for the presentation." });
+  const file = await write({ op: "add", workspace: y, file: { name: "red.pdf", text: "%PDF-1.4 example" } });
+  assert.deepEqual((await view({ workspace: null })).items.map(row => row.id), [initial.id]);
+  assert.deepEqual((await view({ workspace: x })).items.map(row => row.id), [draft.id]);
+  assert.deepEqual((await view({ within: b.id })).items.map(row => row.id), [file.id]);
+  assert.equal((await view({ within: a.id })).total, 2);
+  assert.equal((await view()).total, 3);
+  assert.equal((await view()).workspaces.length, 2);
+  const drop = workspace => write({ op: "delete_workspace", workspace, expected_revision: listTemporary(db, project).revision });
+  await assert.rejects(drop(x), /leere/);
+  const moved = await write({ op: "update", workspace: x, id: file.id, expected_revision: file.revision });
+  assert.equal(moved.expires, file.expires);
+  assert.equal((await view({ workspace: y })).total, 0);
+  await drop(y);
+  await assert.rejects(view({ workspace: y }), /nicht gefunden/);
+  const at = (await view()).workspace_revision;
+  await space("Final draft", b.id, { op: "edit_workspace", workspace: x, expected_revision: at });
+  assert.equal(rev(), before);
+  const keep = ({ id, revision }, fields) => write({ op: "keep", id, expected_revision: revision, ...fields });
+  await assert.rejects(keep(draft), /geändert/);
+  let [pdf, outline] = (await view({ workspace: x })).items;
+  const { token } = deleteItem(db, b.id);
+  await assert.rejects(keep(outline), /Themenast/);
+  assert.equal((await view({ workspace: x })).total, 2);
+  restoreItems(db, token);
+  await assert.rejects(keep(pdf), /description/);
+  const kept = await keep(pdf, { description: "These red samples guide the colour choice for the project." });
+  assert.equal(item(db, kept.id).parent, b.id);
+  assert.equal(item(db, kept.id).metadata[0].value, "These red samples guide the colour choice for the project.");
+  assert.equal(sweepTemporary(db, "2099-01-01T00:00:00.000Z"), 2);
+  assert.equal((await view()).total, 0);
+  assert.equal((await view()).workspaces.length, 1);
+  assert.equal(db.get("SELECT json_extract(state,'$.temporary.assignments') AS remaining FROM project_reviews WHERE project_id = ?", project).remaining, "{}");
+  await drop(x);
+  assert.equal((await view()).workspaces.length, 0);
+});
+test("restoring and editing a document in one batch cannot remove a required summary", async t => {
+  const { db, id: project, rev, add, call } = setup(t);
+  const body = "Check which seedlings survived the winter. ".repeat(20);
+  const description = "Winter losses by species and planting date.";
+  const { id } = add("Spring records", { kind: "document", body, description });
+  const restore = { op: "restore", token: deleteItem(db, id).token }, revision = rev();
+  const apply = (...operations) => call("apply_project_changes", { project, expected_revision: rev(), operations });
+  await assert.rejects(apply(restore, { op: "edit", id, fields: { metadata: null } }), /Kernaussage/);
+  assert.equal(rev(), revision);
+  assert.throws(() => item(db, id), /nicht gefunden/);
+  await apply(restore);
+  assert.equal(item(db, id).metadata[0].value, description);
+
+  const old = add("From a backup", { kind: "document", body });
+  const restoreOld = { op: "restore", token: deleteItem(db, old.id).token };
+  await assert.rejects(apply(restoreOld, { op: "edit", id: old.id, fields: { body: body + "New figures" } }), /Kernaussage/);
+  await apply(restoreOld, { op: "edit", id: old.id, fields: { metadata: [{ name: "Season", value: "spring" }] } });
+  assert.equal(item(db, old.id).metadata[0].value, "spring");
 });

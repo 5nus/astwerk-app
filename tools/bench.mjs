@@ -14,7 +14,7 @@ function project(size) {
   const topics = Math.round(size * 0.06);
   const items = Array.from({ length: size }, (_, index) => {
     const id = index + 1, topic = id <= topics;
-    return { id, kind: topic ? "topic" : ["note", "source", "task", "finding", "question"][next(5)], title: `${words(3)} ${id}`, body: topic ? "" : words(80),
+    return { id, kind: topic ? "topic" : ["note", "source", "task", "document", "note"][next(5)], title: `${words(3)} ${id}`, body: topic ? "" : words(80),
       parent: id <= 8 ? null : 1 + next(topic ? id - 1 : topics) };
   });
   const links = [];

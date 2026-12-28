@@ -1,11 +1,13 @@
 // Optional details of an entry: shown only where there is a value, changed in
 // one small dialog, never asked for.
 import { $, $$, ACTIONS, S, actions, byName, fill, guard, html, icon, item, openDialog, patchEntry, reload, t } from "../core.js";
+import { describes, summaryOf } from "../../shared/descriptions.mjs";
 import { tool } from "./pane.js";
 
 /** The details of an entry as a list; nothing at all without a value. */
 export function fieldsView(i, editable = true) {
-  const filled = (i.metadata ?? []).filter(({ value }) => value);
+  const summary = describes(i) && summaryOf(i);
+  const filled = (i.metadata ?? []).filter(field => field.value && field !== summary);
   return filled.length > 0 && html`<section class="ed-fields" aria-label="${t("Fields")}"><dl>${filled.map(({ name, value }) => html`<div><dt>${name}</dt><dd>${value}</dd></div>`)}</dl>${
     editable && tool("fields", "edit", t("Edit fields"), { id: i.id, size: 14 })}</section>`;
 }

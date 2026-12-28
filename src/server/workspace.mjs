@@ -5,6 +5,7 @@ import { markWorkspace, recoverySource } from "./backups.mjs";
 import { UserError } from "./errors.mjs";
 import { collectGarbage, discardStored, sweepFiles } from "./blobs.mjs";
 import { Database, refuseReleased } from "./database.mjs";
+import { settleFolder } from "./former-kinds.mjs";
 import { checkChange, checkQuota } from "./limits.mjs";
 import { record, remember } from "./timeline.mjs";
 import { sweepTemporary } from "./temporary.mjs";
@@ -46,7 +47,9 @@ function openChecked(dir) {
   try { markWorkspace(dir); } catch (error) { db.close(); throw error; }
   // Accounts of the web app begin with a project whose tasks follow what is set up.
   if (db.get("SELECT 1 FROM sqlite_schema WHERE name = 'welcome_template'")) db.welcome = db.get("SELECT project, setup, annotations FROM welcome_template");
-  // A busy database must not stop the start; readers leave expired entries out anyway.
+  // What earlier versions kept as questions, decisions and assessments. A busy database must not stop the start; then the next one does it.
+  settleFolder(db);
+  // Readers leave expired entries out anyway.
   try { sweepTemporary(db); } catch (error) { console.error(error.message); }
   try { sweepFiles(db.sql, dir); } catch (error) { console.error(error.message); }
   return db;

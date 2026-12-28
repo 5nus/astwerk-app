@@ -1,10 +1,12 @@
 // The control center: where a project stands and where it is going, drawn from
 // the open project and from what the server adds to it.
-import { $, $$, ACTIONS, S, ago, api, connectionsAvailable, draw, fill, formatNumber, go, html, icon, isTopic, kindLabel, markdown, msg, publicView, rich, t, tc, tn } from "../core.js";
-import { skillSlot } from "./companion.js";
+import { $, $$, ACTIONS, S, ago, api, connectionsAvailable, draw, fill, go, html, icon, isTopic, kindLabel, markdown, msg, publicView, rich, t, tc, tn } from "../core.js";
+import { missingDescription } from "../../shared/descriptions.mjs";
+import { areaSettings, reviewDescriptions } from "../shell/areas.js";
+import { DELIVERY, skillSlot } from "./companion.js";
 import { bindDiary, book, reader } from "./diary.js";
-import { documentKey, documentPart, followOutline, rulesText, visionDraft, visionSlot } from "./documents.js";
-import { attention, criteria, nextSteps, opening, openWork, progress } from "./figures.js";
+import { documentKey, documentPart, followOutline, rulesSlot, visionDraft, visionSlot } from "./documents.js";
+import { criteria, nextSteps, opening, openWork, progress } from "./figures.js";
 import { journalPanel } from "./journal.js";
 import { reviewPanel } from "./review.js";
 import { ask, button, count, facts, repaint, row, slot } from "./state.js";
@@ -35,15 +37,13 @@ function visionLead({ body }) {
     : html`<div class="cc-lead empty"><p>${t("No vision yet. What should the project achieve, for whom, and how will you recognize success?")}</p>${button("cc-edit-in", html`${icon("edit", 14)} ${t("Describe the vision")}`, { doc: "vision" }, "btn small accent")}</div>`;
 }
 function progressPart(items) {
-  const { tasks, decisions, questions, entries: n } = progress(items), entries = tn(n, "{n} entry", "{n} entries"), topics = items.filter(isTopic).length;
-  if (!tasks.total && !decisions.total && !questions.total) return quiet(t("No tasks, decisions or questions yet. {entries} in the project.", { entries }));
+  const { tasks, entries: n } = progress(items), entries = tn(n, "{n} entry", "{n} entries"), topics = items.filter(isTopic).length;
+  if (!tasks.total) return quiet(t("No tasks yet. {entries} in the project.", { entries }));
   const share = (state) => (tasks[state] / tasks.total) * 100, bar = (state) => html`<span class="${state}" style="width:${share(state)}%"></span>`, legend = (state, text) => html`<span class="${state}">${t(text, { count: tasks[state] })}</span>`;
-  const line = (label, { total, done, active }, text) => total > 0 && html`<li><span>${label}</span><span>${rich(text, { done: html`<b>${formatNumber(done)}</b>`, total: formatNumber(total) })}${active > 0 && `, ${t("{count} in progress", { count: active })}`}</span></li>`;
-  return html`${tasks.total > 0 && html`<p class="cc-progress-head">${rich("{percent} of tasks done", { percent: html`<b>${t("{value}%", { value: Math.round(share("done")) })}</b>` })}</p>
-      <div class="cc-bar" role="img" aria-label="${t("{done} done, {active} in progress, {open} open", tasks)}">${bar("done")}${bar("active")}</div>
-      <p class="cc-legend">${legend("done", msg("{count} done"))}${legend("active", msg("{count} in progress"))}${legend("open", msg("{count} open"))}</p>`}
-    <ul class="cc-figures">${line(t("Decisions"), decisions, msg("{done} of {total} made"))}${line(t("Questions"), questions, msg("{done} of {total} answered"))}
-      <li><span>${tc("project", "Scope")}</span><span>${topics ? t("{entries} in {topics}", { entries, topics: tn(topics, "{n} topic", "{n} topics") }) : t("{entries}, no topics yet", { entries })}</span></li></ul>`;
+  return html`<p class="cc-progress-head">${rich("{percent} of tasks done", { percent: html`<b>${t("{value}%", { value: Math.round(share("done")) })}</b>` })}</p>
+    <div class="cc-bar" role="img" aria-label="${t("{done} done, {active} in progress, {open} open", tasks)}">${bar("done")}${bar("active")}</div>
+    <p class="cc-legend">${legend("done", msg("{count} done"))}${legend("active", msg("{count} in progress"))}${legend("open", msg("{count} open"))}</p>
+    <ul class="cc-figures"><li><span>${tc("project", "Scope")}</span><span>${topics ? t("{entries} in {topics}", { entries, topics: tn(topics, "{n} topic", "{n} topics") }) : t("{entries}, no topics yet", { entries })}</span></li></ul>`;
 }
 function tasksPart({ items, links }) {
   const { waiting, active, open, total } = openWork(items, links);
@@ -52,19 +52,27 @@ function tasksPart({ items, links }) {
   return html`${group(t("Waiting on others"), waiting, 5, ({ task, waitsFor }) => entryRow(task, t("waiting for {tasks}", { tasks: waitsFor.map((entry) => t("“{title}”", entry)).join(", ") })))}
     ${group(t("In progress"), active, 5)}${group(tc("group", "Open"), open, waiting.length || active.length ? 4 : 7)}${button("view", chevron(total === 1 ? t("Go to the to-do list") : t("All {count} open tasks in the to-do list", { count: total })), { view: "dashboard" }, "link")}`;
 }
-function stepsPart({ items, links, areas }) {
-  const steps = nextSteps({ items, links, vision: visionSlot().value?.body, rules: rulesText() });
+function stepsPart({ items, links, areas, review }) {
+  const { body: rules, proposal } = rulesSlot().value ?? {}, steps = nextSteps({ items, links, vision: visionSlot().value?.body, rules, proposal, outline: review?.outline });
   return steps.length > 0 ? html`<ol class="cc-steps">${steps.map(({ key, title, why, act, data }) => html`<li data-key="${key}">${button(act, html`<b>${title}</b><small>${why}</small>`, data, "cc-step")}</li>`)}</ol>` : !areas?.demand && quiet(t("There is no obvious next step right now."));
 }
-/** Open questions of the project, and what the journal still has to ask. */
-function questions({ questions: asked = [] } = {}, limit = Infinity) {
-  const rows = [...attention(S.data.items).questions.map((entry) => entryRow(entry)), ...asked.map(({ kind, text }) => html`<li class="cc-outcome"><b>${kind === "blocker" ? t("Blocker") : kindLabel("question")}</b> ${text}</li>`)];
-  return rows.length > 0 && block("questions", t("Still to clarify"), html`<ul class="cc-rows">${rows.slice(0, limit)}</ul>${rows.length > limit && more("work", t("All open points"))}`);
+// Derived from live entries, including imported files. No third state or
+// draft crosses a backup, project switch or change of permissions.
+const outstanding = new WeakMap();
+function pendingDescriptions() {
+  const { items } = S.data;
+  if (!outstanding.has(items)) outstanding.set(items, items.filter(missingDescription));
+  const pending = outstanding.get(items);
+  if (!pending.length) return "";
+  return block("descriptions", html`${t("Descriptions needed")}${count(pending.length)}`, html`
+    <ul class="cc-rows">${pending.slice(0, 3).map(entry => row(entry, "open", icon("document", 15), facts(entry.fileName || kindLabel(entry.kind))))}</ul>
+    ${button("cc-descriptions", t("Review in Files"), {}, "link")}`);
 }
+ACTIONS["cc-descriptions"] = reviewDescriptions;
 function overview(diary) {
   const { data } = S, steps = stepsPart(data), journal = shown("journal");
   return html`<div class="cc-overview${!journal && " alone"}"><div class="cc-main">${block("vision-lead", t("Vision"), withVision(visionLead))}
-      ${(data.items.length > 0 || shown("work")) && block("progress", t("Progress"), progressPart(data.items))}${questions(diary.value, 3)}${steps && block("steps", t("Next steps"), steps)}
+      ${(data.items.length > 0 || shown("work")) && block("progress", t("Progress"), progressPart(data.items))}${pendingDescriptions()}${steps && block("steps", t("Next steps"), steps)}
       ${shown("work") && block("open", t("Open tasks and blockers"), tasksPart(data))}</div>${journal && withDiary(diary, (info) => book(data.project.name, info))}</div>`;
 }
 
@@ -79,16 +87,14 @@ function alignment(text) {
 /** Other skills describe themselves. */
 const SKILLS = {
   astwerk: msg("Working standard for reading, creating, organizing and changing knowledge."), "astwerk-history": msg("Analysis of the version history, only when explicitly requested."),
-  "astwerk-review": msg("Review goals, evidence and next steps for an authorized project review."), "astwerk-tasks": msg("Describe tasks clearly, with the necessary context."),
-  "astwerk-continuity": msg("Preserve conversation results and continue the journal after substantial work."), "astwerk-verification": msg("Compare the documented state with the work actually verified."),
-  "astwerk-titles": msg("Short, descriptive titles for entries and attachments."),
+  "astwerk-writing": msg("Whole sentences that somebody who was not there understands on first reading."), "astwerk-review": msg("Review goals, evidence and next steps for an authorized project review."),
+  "astwerk-structure": msg("Arrange knowledge in topics so that you find it again."), "astwerk-restructure": msg("Move, merge, split or bring in content without losing anything."), "astwerk-journal": msg("Tell in the project journal what happened on a day, and why if a reason was recorded."),
 };
-const DELIVERY = { always: msg("delivered automatically"), review: msg("during review"), "on-request": msg("on request") };
 const skillsPart = () => loaded(skillSlot(), t("Loading skills…"), t("The skills could not be loaded."), (list) => (!list.length ? quiet(t("This server lists no skills."))
   : html`${button("project-review", S.data.review?.skills ? t("Hide skills on the Whiteboard") : t("Show skills on the Whiteboard"), { command: "skills" })}
     <ul class="cc-skills">${list.map(({ name, version, delivery, origin, description }) => html`<li><p><b>${name}</b>${version && html`<span class="cc-dim"> ${version}</span>`}${facts(t(DELIVERY[delivery]))}</p>
-      <p class="cc-small">${origin === "native" && SKILLS[name] ? t(SKILLS[name]) : description}</p></li>`)}</ul><p class="cc-dim">${t("Skills are the working instructions Astwerk gives to AI apps.")}</p>`));
-const configuration = (info) => html`<div class="cc-config">${block("journal-config", t("Project journal"), html`<p class="cc-small">${t("After the work, a connected AI with write and history permission can summarize the day. Without a model you can process pending events in the journal yourself.")}</p>
+      <p class="cc-small">${origin === "native" && SKILLS[name] ? t(SKILLS[name]) : description}</p>${origin === "external" && button("cc-copy-skill", t("Copy into working rules for review"), { skill: name }, "link")}</li>`)}</ul><p class="cc-dim">${t("Skills are the working instructions Astwerk gives to AI apps.")}</p>`));
+const configuration = (info) => html`<div class="cc-config">${areaSettings()}${block("journal-config", t("Project journal"), html`<p class="cc-small">${t("After the work, a connected AI with write and history permission can summarize the day. Without a model you can process pending events in the journal yourself.")}</p>
     ${info && html`<div class="diary-bar"><label>${t("Project time zone")} <input id="diary-zone" list="zones" value="${info.zone}"></label><datalist id="zones">${Intl.supportedValuesOf("timeZone").map((zone) => html`<option value="${zone}"></option>`)}</datalist>
       ${button("diary-zone", t("Apply"))}</div><p class="cc-dim">${t("Applies to events not yet processed.")}</p>`}`)}
   ${block("skills", t("Agent connections and skills"), html`${connectionsAvailable && button("page", t("Manage connections"), { page: "integrations" })}${skillsPart()}`)}
@@ -99,8 +105,8 @@ const configuration = (info) => html`<div class="cc-config">${block("journal-con
 const BODY = {
   overview, review: reviewPanel, diary: (diary) => withDiary(diary, reader),
   vision: () => withVision((data) => html`${documentPart("vision", data)}${!publicView && alignment(data.body)}`),
-  work: ({ value }) => html`${block("open", t("Tasks and blockers"), tasksPart(S.data))}${questions(value)}${workPart()}`,
-  rules: ({ value }) => html`${documentPart("rules", { body: rulesText() })}${configuration(value)}`,
+  work: () => html`${block("open", t("Tasks and blockers"), tasksPart(S.data))}${pendingDescriptions()}${workPart()}`,
+  rules: ({ value }) => html`<div data-key="cc-working-rules">${loaded(rulesSlot(), t("Loading working rules …"), t("The working rules could not be loaded."), data => documentPart("rules", data))}</div>${configuration(value)}`,
 };
 // AI apps add to the journal without changing the project.
 const again = () => { ask("diary"); repaint(); };
@@ -113,7 +119,7 @@ export function render(view) {
   if (moved) ask();
   const diary = diarySlot(), tabs = sections.filter((key) => key === section || shown(key === "diary" ? "journal" : key));
   draw(view, html`<div class="cc" data-key="${project.id}" data-section="${section}"><header class="cc-head">
-      <div class="cc-head-text"><h1>${t("Control Center")}</h1>${section === "vision" && html`<p title="R${project.rev}">${t("Last changed {when}", { when: ago(project.updated) })}</p>`}${!publicView && button("areas-manage", t("Areas"), {}, "link cc-areas")}</div>
+      <div class="cc-head-text"><h1>${t("Control Center")}</h1>${section === "vision" && html`<p title="R${project.rev}">${t("Last changed {when}", { when: ago(project.updated) })}</p>`}</div>
       <nav class="cc-tabs" aria-label="${t("Control Center sections")}">${tabs.map((key) => button("cc-section", t(SECTIONS[key]), { section: key, key }, key === section ? "on" : "", key === section && html`aria-current="page"`))}</nav></header>
     <div class="cc-body" data-key="${section}">${BODY[section](diary)}</div></div>`);
   if (moved) {

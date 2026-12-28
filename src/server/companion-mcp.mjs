@@ -46,23 +46,27 @@ export async function reviewLink({ data, project }, signal) {
     send({ method: "notifications/initialized" });
     const { tools, nextCursor } = await request("tools/list");
     if (nextCursor || tools.length !== TOOLS.length || !TOOLS.every(tool => tools.some(({ name }) => name === tool))) throw new Stop("scope");
-    const { assessment, suggestions } = tools.find(tool => tool.name === TOOLS[2]).inputSchema.properties;
-    if (!assessment || !suggestions) throw new Stop("scope");
-    const shape = object({ assessment, suggestions });
+    const { assessment, suggestions, vision_check: check } = tools.find(tool => tool.name === TOOLS[2]).inputSchema.properties;
+    if (!assessment || !suggestions || !check?.properties?.vision_key) throw new Stop("scope");
+    const { reference, approach, result, aligned } = check.properties;
+    const shape = object({ assessment, suggestions }), withVision = object({ assessment, suggestions, vision_check: object({ reference, approach, result, aligned }) });
     async function call(name, args) {
       const result = await request("tools/call", { name, arguments: { ...args, project } });
       if (result.isError) {
         const code = result.structuredContent?.error?.code;
         throw new Stop(code === "PERMISSION_DENIED" ? "permission" : code === "INVALID_INPUT" ? "invalid" : "conflict");
       }
-      return JSON.parse(result.content[0].text);
+      // What the server adds for an application that works by itself is no part of the data.
+      const { from_astwerk: _, ...answer } = JSON.parse(result.content[0].text);
+      return answer;
     }
     return {
       close, begin: args => call(TOOLS[0], args),
       fail: (run, failure) => call(TOOLS[1], { run, failure }),
-      submit: ({ run, revision, snapshot, limit, automatic_tasks }, answer, model) => {
-        if (problemsOf(shape, answer) || answer.suggestions.length > limit || (!automatic_tasks && answer.suggestions.some(item => item.create))) throw new Stop("invalid");
-        return call(TOOLS[2], { run, expected_revision: revision, snapshot, assessment: answer.assessment, suggestions: answer.suggestions, model });
+      submit: ({ run, revision, snapshot, limit, automatic_tasks, vision_key }, answer, model) => {
+        if (problemsOf(vision_key ? withVision : shape, answer) || answer.suggestions.length > limit || (!automatic_tasks && answer.suggestions.some(item => item.create))) throw new Stop("invalid");
+        return call(TOOLS[2], { run, expected_revision: revision, snapshot, assessment: answer.assessment, suggestions: answer.suggestions, model,
+          ...(vision_key && { vision_check: { ...answer.vision_check, vision_key } }) });
       },
     };
   } catch { close(); throw new Stop("scope"); }

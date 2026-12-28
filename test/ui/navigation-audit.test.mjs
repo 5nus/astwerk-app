@@ -6,8 +6,9 @@ import { astwerk, until } from "./page.mjs";
 
 async function switches(t, change) {
   const { page, open, project, call } = await astwerk(t);
-  await open();
-  await page.evaluate(async () => { void (await import("/shell/areas.js")).openAreas(); });
+  await open("control/rules");
+  await page.locator("#area-groups summary").click();
+  assert.equal(await page.locator("#dialog[open], [data-act=areas-manage]").count(), 0);
   const toggles = page.locator('#area-groups [data-act="area-set"]');
   await toggles.first().waitFor();
   const names = () => toggles.evaluateAll(nodes => nodes.slice(0, 2).map(node => node.getAttribute("aria-label")));
@@ -38,9 +39,8 @@ test("U17: two quick area changes carry the prior successful revision", async t 
   assert.ok(attempts[1].expected_revision > attempts[0].expected_revision);
   await until(async () => (await names())[1] !== before[1]);
   assert.doesNotMatch(await page.locator("#toast").innerText(), /changed/i);
-  await page.locator('#dialog [value="done"]').click();
-  await page.evaluate(async () => { void (await import("/shell/areas.js")).openAreas(); });
-  await page.locator("#area-groups").waitFor();
+  await page.reload();
+  await page.locator("#area-groups summary").click();
   const after = await names();
   for (let i = 0; i < 2; i++) assert.notEqual(after[i], before[i]);
 });
@@ -259,4 +259,12 @@ test("U16/K01: a hidden choice in a filtered move dialog is never applied", asyn
   await page.locator('#pick-list [value="' + id + '"]').check();
   await input.press("Enter");
   await until(async () => (await items()).find(item => item.id === from.id).parent === id);
+});
+test("the first area goes straight to the configuration switches", async t => {
+  const { page, open } = await astwerk(t);
+  await open();
+  await page.locator("#to-configure-areas").click();
+  await page.locator("#area-groups[open] [data-act=area-set]").first().waitFor();
+  assert.equal(await page.locator("#dialog[open]").count(), 0);
+  assert.equal(await page.locator("#area-groups summary").evaluate(el => el === document.activeElement), true);
 });

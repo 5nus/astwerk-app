@@ -2,7 +2,7 @@
 // [data-act] runs its action wherever it stands; what a view does with its own
 // pointers and keys stays in the view.
 import { $, $$, ACTIONS, S, SCOPED, closeMenu, glide, go, guard, inDashboardTopic, isTopic, item, moves, publicView, t, toast, trail } from "../core.js";
-import { closeEditor, everything, here, part, showInTree } from "../parts.js";
+import { closeEditor, everything, here, part } from "../parts.js";
 import { VIEWS } from "./header.js";
 
 // Firefox names a field of a closed dialog as active until the next frame.
@@ -171,7 +171,7 @@ export function listen(toggleSide) {
     if (typing() || !(plain || up)) return;
     const view = /^[1-4]$/.test(key) && VIEWS()[key - 1][0], write = S.open !== null && $("#editor [data-act=file-write]");
     const command = S.data && view ? () => go(view, view === "tree" ? (S.view === "tree" ? S.focus : S.lastFocus) : view === "control" && S.view === "control" ? S.section : null)
-      : S.data && up && S.view === "tree" ? () => showInTree(item(contextTopic())?.parent ?? null)
+      : S.data && up && S.view === "tree" ? () => run("go-out", { keyboard: true })
       : S.data && up && S.view === "topic" ? () => run("topic-back")
       : publicView || up ? null
       : key === "?" ? () => run("help")

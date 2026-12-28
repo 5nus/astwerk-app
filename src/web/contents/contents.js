@@ -2,7 +2,7 @@
 // branch, as a table, as cards or along a timeline. These are other ways to look at
 // the entries of the map, so nothing is stored here but how somebody last looked.
 // Tasks have a room of their own. The arithmetic is in rows.js.
-import { $, $$, pathLabel, ACTIONS, S, api, area, cover, domain, draw, entryLine, excerpt, formatDate, formatNumber, go, guard, html, hueOf, icon, isTopic, item, kids, kindIcon, kindName, observeCovers, reload, scoped, shortDate, statusLabel, stored,
+import { $, $$, pathLabel, ACTIONS, S, api, area, cover, domain, draw, entryLine, excerpt, formatDate, formatNumber, go, guard, html, hueOf, icon, isTopic, item, kids, kindIcon, kindName, observeCovers, reload, scoped, shortDate, stored,
   t, tc, tn, toast, topicPaths, trail } from "../core.js";
 import { pickTopic, startCompose } from "../parts.js";
 import { SORTS, arrange, byDay, density, narrow, typeCounts } from "./rows.js";
@@ -11,7 +11,7 @@ import { session } from "./session.js";
 /** How many entries are drawn at once; more follow as the end of the list comes near. */
 const STEP = 120;
 const MODES = { table: () => t("Table"), cards: () => t("Cards"), timeline: () => t("Timeline") };
-const ORDERS = { topic: () => t("By topic"), updated: () => t("Last modified"), created: () => t("Recently created"), title: () => t("By title"), type: () => t("By type"), status: () => t("By status"), origin: () => t("By author") };
+const ORDERS = { topic: () => t("By topic"), updated: () => t("Last modified"), created: () => t("Recently created"), title: () => t("By title"), type: () => t("By type"), origin: () => t("By author") };
 
 // ── What is shown ───────────────────────────────────────────
 
@@ -20,6 +20,8 @@ let ui;
 function state() {
   const key = scoped(`astwerk:contents:${S.data.project.id}`);
   if (ui?.key !== key) ui = { mode: "table", by: "updated", dir: -1, axis: "created", types: [], query: "", ...stored.read(key), ...session.read(key), key };
+  // An order that is not offered any more, from an earlier version.
+  if (!SORTS[ui.by]) Object.assign(ui, { by: "updated", dir: SORTS.updated });
   if (ui.scope !== S.topic) Object.assign(ui, { scope: S.topic, shown: STEP, picked: new Set() });
   return ui;
 }
@@ -59,7 +61,6 @@ function table(shown, found) {
   const columns = Object.entries({
     title: [t("Title"), ({ entry }) => html`<button type="button" class="cn-open" data-act="open" data-id="${entry.id}"><span class="k-${entry.kind}">${icon(kindIcon(entry), 16)}</span><span>${entry.title}</span></button>`],
     type: [t("Kind"), ({ type }) => type], topic: [t("Topic"), place],
-    ...(found.some(({ entry }) => entry.status) && { status: [tc("feature", "Status"), ({ entry }) => statusLabel(entry)] }),
     updated: [t("Modified"), ({ entry }) => shortDate(entry.updated)], created: [t("Created"), ({ entry }) => shortDate(entry.created)],
     ...(found.some(({ origin }) => origin !== found[0].origin) && { origin: [t("From"), ({ origin }) => origin] }),
   });
@@ -123,8 +124,8 @@ const LISTS = { table, cards, timeline };
 const choice = (on, act, name, value, label) => html`<button type="button" class="${on && "on"}" aria-pressed="${on}" data-act="${act}" data-${name}="${value}">${label}</button>`;
 function order() {
   if (ui.mode === "timeline") return html`<div class="seg" role="group" aria-label="${t("Date")}">${[["created", t("Created")], ["updated", t("Modified")]].map(([axis, label]) => choice(ui.axis === axis, "contents-axis", "axis", axis, label))}</div>`;
-  // The table can also order by these two; then the cards say so.
-  const offered = Object.entries(ORDERS).filter(([key]) => key === ui.by || !["status", "origin"].includes(key));
+  // The table can also order by author; then the cards say so.
+  const offered = Object.entries(ORDERS).filter(([key]) => key === ui.by || key !== "origin");
   return ui.mode === "cards" && html`<select id="cn-sort" class="cn-choice" aria-label="${t("Order")}">${offered.map(([key, label]) => html`<option value="${key}" ${key === ui.by && "selected"}>${label()}</option>`)}</select>`;
 }
 const empty = (filtered) => html`<div class="ct-empty">${icon(filtered ? "search" : "folder", 26)}<p>${filtered ? t("No entry matches this filter.") : t("Nothing filed here yet.")}</p>

@@ -31,7 +31,7 @@ try {
   await client.connect(new StdioClientTransport({ command: process.execPath, env, stderr: "ignore",
     args: [path.resolve("bin/astwerk.mjs"), "mcp", "--data", data, "--app", "cursor"] }));
   try {
-    const save = file => client.callTool({ name: "save_files", arguments: { project: id, parent: null, files: [{ path: file, name: "Probe.txt" }] } });
+    const save = file => client.callTool({ name: "save_files", arguments: { project: id, parent: null, files: [{ path: file, name: "Probe.txt", description: "Probe für Pfade mit unterschiedlicher Schreibweise." }] } });
     for (const file of privatePaths) {
       assert.ok(fs.existsSync(file));
       const result = await save(file);

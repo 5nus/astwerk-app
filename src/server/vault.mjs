@@ -5,8 +5,9 @@
 // entries as wikilinks among them, so the texts stay as they were written.
 import path from "node:path";
 import { APPENDIX, bodyHash, foreignBlocks, frontmatter, parseNote, splitProperties, stripAppendix, withProperties } from "./notes.mjs";
+import { taskFolders, taskTopics } from "../shared/task-topics.mjs";
 import { branches } from "../shared/tree.mjs";
-import { RELATIONS } from "../shared/vocabulary.mjs";
+import { KNOWN_RELATIONS } from "./former-kinds.mjs";
 
 export const META = "_Astwerk", ATTACHMENTS = "Anhänge";
 /** The project as Astwerk itself exports it, beside its notes; only an exact restore reads it. */
@@ -70,15 +71,15 @@ function noteText({ body: whole }, own, extras) {
 }
 
 /** The to-do list for people; the import reads todos.json instead. */
-function taskList(tasks, { folders, assignments }, link) {
-  const filed = Map.groupBy(tasks.flatMap((task) => (assignments[task.id]?.length ? assignments[task.id] : [null]).map((folder) => ({ folder, task }))), ({ folder }) => folder);
+function taskList({ list: tasks, folders, of }, link) {
+  const filed = Map.groupBy(tasks.flatMap((task) => of(task.id).map((folder) => ({ folder, task }))), ({ folder }) => folder);
   const inside = Map.groupBy(folders, ({ parent }) => parent), out = ["# Aufgaben", ""];
   const list = (folder, name, depth) => {
-    out.push(`${"#".repeat(Math.min(depth, 6))} ${name}`, "");
+    if (folder !== null) out.push(`${"#".repeat(Math.min(depth, 6))} ${name}`, "");
     for (const { task } of filed.get(folder) ?? []) out.push(`- [${task.status === "done" ? "x" : " "}] ${link(task.id)}${task.status === "active" ? " (in Arbeit)" : ""}`);
     out.push("");
   };
-  if (filed.has(null)) list(null, "Eingang", 2);
+  if (filed.has(null)) list(null);
   for (const { entry, depth } of branches(inside)) list(entry.id, entry.name, depth + 1);
   return out.join("\n");
 }
@@ -113,11 +114,12 @@ export function* vaultFiles({ exported, project, items: rows, links, todos }) {
     yield { path: notes.get(item.id), bytes: Buffer.from(noteText(item, {
       title: item.title, astwerk_id: item.id, astwerk_kind: item.kind, astwerk_status: item.status, url: item.url,
       astwerk_file: file && wikilink(file, name), astwerk_file_sha256: item.file, astwerk_filename: file && name !== item.fileName ? item.fileName : null,
-      astwerk_origin: item.origin, astwerk_review: item.review || null, astwerk_position: item.position, astwerk_certainty: item.certainty,
-      astwerk_successor: notes.has(item.successor) ? link(item.successor) : null,
+      astwerk_origin: item.origin, astwerk_review: item.review || null, astwerk_position: item.position,
       astwerk_bibliography: item.bibliography && JSON.stringify(item.bibliography), astwerk_metadata: fields?.length ? JSON.stringify(fields) : null,
       created: item.created, updated: item.updated,
-      ...Object.fromEntries(RELATIONS.map((relation) => [`astwerk_${relation}`, related.filter((each) => each.relation === relation).map(({ to }) => link(to))])),
+      // Only a project that could not be converted on disk still has these marks.
+      astwerk_certainty: item.certainty, astwerk_successor: notes.has(item.successor) ? link(item.successor) : null,
+      ...Object.fromEntries(KNOWN_RELATIONS.map((relation) => [`astwerk_${relation}`, related.filter((each) => each.relation === relation).map(({ to }) => link(to))])),
     }, [file && `${/\.(png|jpe?g|gif|webp|svg|pdf)$/.test(file) ? "!" : ""}[[${file}]]`, mentioned.map((id) => `- #${id}: ${link(id)}`).join("\n")].filter(Boolean))) };
   }
   const meta = (name, text) => ({ path: `${META}/${name}`, bytes: Buffer.from(text) });
@@ -128,5 +130,9 @@ export function* vaultFiles({ exported, project, items: rows, links, todos }) {
   if (cut) yield meta("Verzweigungen.json", cut);
   yield meta("todos.json", JSON.stringify(todos, null, 1));
   const tasks = items.filter(({ kind }) => kind === "task");
-  if (tasks.length) yield meta("Aufgaben.md", taskList(tasks, todos, link));
+  if (tasks.length) {
+    const entries = Array.from(branches(below), ({ entry }) => entry);
+    const view = taskFolders(tasks, entries, null, taskTopics(items, links), todos, "Thema");
+    yield meta("Aufgaben.md", taskList(view, link));
+  }
 }

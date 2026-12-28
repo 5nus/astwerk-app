@@ -55,7 +55,7 @@ export function queueChanges(db, id, info) {
       (SELECT 1 FROM links WHERE relation = 'relates' AND ((from_id = t.id AND to_id = p.id) OR (to_id = t.id AND from_id = p.id))))`, task, id))
       delete tasks[task];
   }
-  // Even explicitly putting a task back into the inbox counts as a choice.
+  // Explicitly clearing a task's folder assignments also counts as a choice.
   for (const { filed, undone } of info.lines) {
     if (filed) delete tasks[filed];
     if (undone && grant.last?.undo_token === undone) delete grant.last;

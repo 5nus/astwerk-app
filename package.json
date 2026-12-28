@@ -1,6 +1,6 @@
 {
   "name": "astwerk",
-  "version": "0.4.0-beta.8",
+  "version": "0.4.0-beta.9",
   "private": true,
   "type": "module",
   "main": "src/desktop/main.mjs",
@@ -21,19 +21,23 @@
     "package": "electron-builder --config src/desktop/packaging.json",
     "package:local": "node tools/package-local.mjs",
     "package:check": "node tools/check-packages.mjs",
-    "release": "node tools/release.mjs"
+    "release": "node tools/release.mjs",
+    "check": "npm test && npm run test:ui"
   },
   "dependencies": {
     "@modelcontextprotocol/node": "2.1.2",
     "@modelcontextprotocol/server": "2.5.0",
     "ajv": "8.20.0",
-    "pdfjs-dist": "6.5.438"
+    "pdfjs-dist": "6.5.438",
+    "toml-eslint-parser": "1.0.3"
   },
   "devDependencies": {
     "@electron/asar": "3.4.1",
     "@modelcontextprotocol/sdk": "1.32.2",
+    "app-builder-lib": "26.18.0",
     "electron": "45.8.2",
     "electron-builder": "26.18.0",
+    "es-module-lexer": "2.3.2",
     "playwright-core": "1.65.2",
     "plist": "3.1.0"
   },

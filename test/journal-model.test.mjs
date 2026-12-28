@@ -1,9 +1,10 @@
 // What the log and the journal make of the events of a project.
 import assert from "node:assert/strict";
 import test from "node:test";
+import { textChange } from "../src/server/change-preview.mjs";
 import { OPERATIONS } from "../src/server/operations.mjs";
 import { KINDS, RELATIONS } from "../src/shared/vocabulary.mjs";
-import { actorName, dayKey, describe, enter, feed, fieldLines, operationName, outcomeName, readBy, reasons, stageName, tally } from "../src/web/control/journal-model.js";
+import { actorName, dayKey, describe, editSpans, enter, feed, fieldLines, operationName, outcomeName, readBy, reasons, stageName, tally } from "../src/web/control/journal-model.js";
 
 const at = (hour, minute = 0, day = 21) => new Date(2026, 11, day, hour, minute).toISOString();
 const event = (id, fields) => ({ id, at: at(12), changed: true, contentChanged: true, outcome: "ok", channel: "mcp", actor: "Claude (MCP)", client: null, purpose: null, reason: null, version: null, ...fields });
@@ -62,7 +63,7 @@ test("a status that was taken away is said in words", () => {
 
 test("the details name what was before", () => {
   const detail = { status: { from: "open", to: "done" }, body: { fromLength: 1200, toLength: 1540 }, parent: { from: 7, to: 99 } }, targets = { 7: { title: "Sources" } };
-  assert.deepEqual(fieldLines({ op: "updated", kind: "decision", detail }, targets), ["Status: proposed → decided", "Location: “Sources” → a topic that no longer exists", "Text: 1,200 → 1,540 characters"]);
+  assert.deepEqual(fieldLines({ op: "updated", kind: "task", detail }, targets), ["Status: open → done", "Location: “Sources” → a topic that no longer exists", "Text: 1,200 → 1,540 characters"]);
   assert.deepEqual(fieldLines({ op: "moved", detail: { parent: { from: null, to: 7 }, position: { from: 1, to: 2 } } }, targets), ["Previously: Project level"]);
   assert.deepEqual(fieldLines({ op: "updated", detail: { title: { from: null, to: "A" }, kind: { from: "note", to: "finding" }, url: {}, fileName: { from: "a.pdf", to: "b.pdf" }, position: {} } }),
     ["Title: “” → “A”", "Kind: Note → Finding", "Address changed", "File: “a.pdf” → “b.pdf”", "Order changed"]);
@@ -152,4 +153,40 @@ test("a failure keeps what is there, and a late answer changes nothing", async (
   late.answer();
   await own.settle();
   assert.deepEqual([own.ids(), list.failed], [[2, 1], null]);
+});
+test("comparison stays focused past the excerpt, including insertion, removal and joined characters", () => {
+  const beginning = "Still the same. ".repeat(6000), end = " and the rest of the text. ".repeat(600);
+  for (const [from, to] of [["Twelve", "Fourteen"], ["", "added "], ["old ", ""], ["👩🏽‍💻", "👩🏽‍🔬"], ["À", "Á"]]) {
+    const diff = textChange(beginning + from + end, beginning + to + end);
+    assert.deepEqual([diff.removed, diff.added], [from, to]);
+    assert.ok(diff.leading.startsWith("…") && diff.trailing.endsWith("…"));
+    assert.ok(JSON.stringify(diff).length < 400);
+  }
+  assert.equal(textChange("unchanged", "unchanged"), null);
+  const spaced = textChange("Twelve " + beginning + "copper", "Fourteen " + beginning + "iron");
+  assert.match(spaced.removed, /^Twelve .*….*copper$/);
+  assert.match(spaced.added, /^Fourteen .*….*iron$/);
+  assert.ok(spaced.added.length <= 110);
+  for (const word of ["Wort", "👩🏽‍💻"]) {
+    assert.deepEqual(textChange(word, "Neues " + word), { leading: "", removed: "", added: "Neues ", trailing: word });
+    assert.deepEqual(textChange("Neues " + word, word), { leading: "", removed: "Neues ", added: "", trailing: word });
+  }
+  const old = "a".repeat(9000);
+  assert.match(textChange(old + "5", old + "6").added, /6$/);
+  for (const value of Object.values(textChange("😀".repeat(600), "🐣".repeat(500)))) assert.ok(value.isWellFormed());
+});
+test("nearby changes share the unchanged words and keep both texts intact", () => {
+  assert.deepEqual(editSpans("red beam on Friday", "blue beam on Monday"),
+    [{ removed: "red", added: "blue" }, { shared: " beam on " }, { removed: "Friday", added: "Monday" }]);
+  for (const [before, after] of [
+    ["12 m, then 3 m, then 8 m", "16 m, then 4 m, then 5 m"],
+    ["👩🏿‍💻 am Dienstag", "👩🏿‍🔬 am Mittwoch"],
+    ["Lead <strong>this</strong> end", "See <strong>this</strong> today"],
+    ["before", "after"], ["", "added"], ["gone", ""],
+  ]) {
+    const parts = editSpans(before, after);
+    assert.ok(parts.length <= 7);
+    assert.equal(parts.map(row => row.shared ?? row.removed).join(""), before);
+    assert.equal(parts.map(row => row.shared ?? row.added).join(""), after);
+  }
 });

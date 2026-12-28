@@ -10,7 +10,6 @@
 .cc-head { display: grid; gap: 14px; h1 { @container main (max-width: 560px) { font-size: 28px; } } }
 .cc-head-text { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; overflow-wrap: anywhere;
   p { margin-top: 3px; font-size: 16px; color: var(--muted); @container cc (max-width: 440px) { display: none; } }
-  .cc-areas { margin-left: auto; }
 }
 .cc-tabs { position: relative; border-color: transparent; display: flex; gap: 26px; overflow-x: auto; scrollbar-width: none;
   &::-webkit-scrollbar { display: none; }
@@ -73,7 +72,6 @@
 .cc-row-title, .cc-waits { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cc-waits { flex: auto; font-size: 13px; color: var(--muted); }
 .cc-state { flex: none; width: 9px; height: 9px; border: 1.6px solid var(--faint); border-radius: 50%; &.active { border-color: var(--accent); background: var(--accent); } }
-.cc-outcome { padding: 7px 8px; overflow-wrap: anywhere; color: var(--soft); b { margin-right: 6px; font-size: 12px; color: var(--muted); } }
 
 .cc-steps { display: grid; gap: 2px; margin-inline: -10px; counter-reset: step; li { counter-increment: step; } }
 .cc-step { position: relative; display: grid; gap: 2px; width: 100%; padding: 9px 10px 9px 42px; border-radius: 10px; transition: background .12s;
@@ -148,6 +146,23 @@
 
 /* ── Work ──────────────────────────────────────────────── */
 .cc-work { max-width: 980px; }
+.review-queue, .cc-pending {
+  .diary-bar { margin-bottom: 12px; }
+  select { width: auto; max-width: min(100%, 300px); font-size: 14px; }
+  .review-pages { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-left: auto; font-size: 13px; font-variant-numeric: tabular-nums; color: var(--muted); }
+  > .review-pages { margin-top: 14px; justify-content: flex-end; }
+  .review-vision { margin: 0 8px 10px; font-size: 13px; overflow-wrap: anywhere; color: var(--soft);
+    summary { cursor: pointer; color: var(--accent); }
+    p, q { display: block; margin-top: 6px; }
+  }
+  .review-branch { margin-top: 16px; }
+  .cc-rows { margin-inline: 0; }
+  h4 { padding-bottom: 6px; border-bottom: 1px solid var(--line-2); overflow-wrap: anywhere; font-size: 15px; }
+  .review-line { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 2px; padding-block: 10px; text-align: left; overflow-wrap: anywhere; }
+  .review-heading { display: flex; flex-wrap: wrap; gap: 2px 12px; justify-content: space-between; align-items: baseline; color: var(--text); }
+  .review-meta, .review-reason, small { font-size: 12.5px; line-height: 1.5; color: var(--muted); }
+  li + li { border-top: 1px solid var(--line); }
+}
 .cc-part { margin-bottom: 40px; > header { margin-bottom: 12px; p { max-width: 72ch; margin-top: 2px; font-size: 13.5px; color: var(--muted); } } }
 .cc-pending > p { max-width: 70ch; font-size: 14.5px; line-height: 1.65; color: var(--soft); & + p { margin-top: 8px; } }
 /* What is invented carries a dashed line beside it. */
@@ -196,7 +211,8 @@
   input[type=number] { width: 80px; }
   #pr-daily { width: 120px; }
   textarea { width: 100%; resize: vertical; }
-  :is(h3, p) .link { font: inherit; }
+  :is(h3, p, .ol-remarks) .link { font: inherit; }
+  .ol-remarks .link { min-height: 0; margin: 0; padding: 0; }
   .pr-note { font-size: 12.5px; color: var(--muted); }
   fieldset { min-width: 0; margin: 14px 0 0; padding: 4px 12px 10px; border: 1px solid var(--line); border-radius: 9px; label { margin: 6px 0 0; } }
   legend { padding: 0 4px; }
@@ -221,3 +237,50 @@
 .pr-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; margin: 10px 0; font-size: 13px; .link { margin: 0; } }
 .pr-proposal { padding: 18px 0; border-top: 1px solid var(--line); h3 { margin: 4px 0; font-size: 17px; } }
 .pr-history { li { padding: 10px 0; border-top: 1px solid var(--line); } p { margin: 4px 0; } }
+.ol { grid-column: 1 / -1; padding-bottom: 28px; border-bottom: 1px solid var(--line); > p { max-width: 80ch; } }
+.ol :is(ul, ol) { margin: 0; padding: 0; list-style: none; }
+.ol-remarks li { max-width: 80ch; padding: 3px 0 3px 16px; text-indent: -16px; &::before { content: "–"; display: inline-block; width: 16px; text-indent: 0; color: var(--faint); } }
+.ol-effects { overflow-wrap: anywhere; font-size: 13px; line-height: 1.5; }
+.pr-panel .ol-findings { max-width: 80ch; margin-block: 14px;
+  li { padding: 9px 0; border-top: 1px solid var(--line); }
+  label { display: flex; align-items: baseline; gap: 9px; margin: 0; cursor: pointer; }
+  p { margin: 0; color: var(--muted); }
+  small { display: block; margin-left: 27px; }
+  p + small { margin-left: 0; }
+}
+/* Both outlines scroll on their own, so that what belongs together can be brought side by side. */
+.ol-sides { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 18px; @container cc (max-width: 700px) { grid-template-columns: minmax(0, 1fr); } }
+.ol-side { max-height: 70vh; padding: 4px 14px 14px; border: 1px solid var(--line); border-radius: 12px; overflow: auto; overscroll-behavior: contain;
+  h3 { position: sticky; top: 0; z-index: 1; margin-inline: -14px; padding: 10px 14px 8px; font-size: 13px; font-weight: 600; color: var(--muted); background: var(--bg); }
+  h4 { margin: 14px 0 4px; font-size: 13px; font-weight: 600; color: var(--muted); }
+  li ul { margin-left: 10px; padding-left: 8px; border-left: 1px solid var(--line-2); }
+  .link { margin: 0 0 4px 6px; font-size: 13px; }
+  > ul > li + li { margin-top: 6px; }
+}
+:is(.ol-topic, .ol-entry) { display: block; width: 100%; padding: 4px 6px; border-radius: 7px; text-align: left; overflow-wrap: anywhere; color: var(--soft); }
+.ol-topic { font-weight: 560; color: var(--text); }
+.ol-details { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 2px 8px; margin: 4px 6px 8px; font-size: 13px; overflow-wrap: anywhere;
+  dt { color: var(--muted); }
+  dd { margin: 0; white-space: pre-wrap; }
+}
+.pr-panel .ol-text { margin: 0 6px 6px; font-size: 13px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--muted); }
+button:is(.ol-topic, .ol-entry):hover { background: var(--hover); }
+.ol-entry { font-size: 13px; &.on { color: var(--text); background: var(--accent-soft); } }
+.pr-panel .ol-mark { margin-left: 4px; padding: 1px 6px; border-radius: 6px; font-weight: 500; -webkit-box-decoration-break: clone; box-decoration-break: clone; color: var(--accent-text); background: var(--accent-soft); }
+.cc-conventions { margin-top: 12px; color: var(--muted); font-size: 13px;
+  summary { cursor: pointer; color: var(--soft); }
+  p, ul { margin-block: 8px; }
+  ul { padding: 0; list-style: none; }
+  li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; padding: 10px 0; border-top: 1px solid var(--line); }
+  li > span { flex: 1 1 225px; }
+  small { display: block; margin-top: 4px; line-height: 1.5; font-size: inherit; }
+  b { color: var(--soft); }
+  button { min-height: 36px; }
+  strong { color: var(--accent-text); }
+}
+.cc-conflict pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 18em; overflow-y: auto; margin: 0; font: inherit; }
+.cc-doc[data-doc="rules"] .cc-savebar { flex-wrap: wrap;
+  @container cc (max-width: 620px) { gap: 4px; > span { flex: 1; min-width: 6em; overflow-wrap: anywhere; margin: 0; } }
+}
+.cc-doc:has(.cc-conventions[open]) .cc-savebar { position: static; }
+.cc-conventions :is(summary, button) { scroll-margin-block: 18px 100px; }

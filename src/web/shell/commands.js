@@ -31,6 +31,7 @@ function commands() {
     add(t("Scratchpad"), "note", { act: "scratchpad" }, "notepad ideas notizblock ideen");
     add(t("Import files or text"), "upload", { act: "capture" }, "upload paste import hochladen einfügen");
     add(t("Check duplicates"), "search", { act: "duplicates" }, "duplicate merge doppelt zusammenführen");
+    add(t("Check the outline"), "topic", () => go("control", "review"), "structure topics tidy up arrange struktur themen ordnen aufräumen gliederung");
     add(t("Rename project"), "edit", { act: "rename-project" });
     add(t("Export project"), "download", { act: "export-project" }, "backup download sichern herunterladen");
   }

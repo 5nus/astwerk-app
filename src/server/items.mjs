@@ -6,11 +6,14 @@ import { mergeBibliography } from "./bibliography.mjs";
 import { guessKind, stripLabel, suggestParent } from "./classify.mjs";
 import { now } from "./database.mjs";
 import { UserError, conflict, missing } from "./errors.mjs";
+import { describedFields } from "./descriptions.mjs";
+import { kindNow } from "./former-kinds.mjs";
 import { normalizeMetadata } from "./metadata.mjs";
 import { project as projectOf } from "./projects.mjs";
 import { identifier, isObject, oneOf, text, webUrl } from "./values.mjs";
 import { endClaim, endDelegations, guardTask } from "./work.mjs";
-import { CERTAINTY, KINDS, KIND_LABEL, RELATIONS, RELATION_LABEL, STATUS, byPosition, hasCertainty, hasStatus, statusLabel } from "../shared/vocabulary.mjs";
+import { taskTopics } from "../shared/task-topics.mjs";
+import { KINDS, KIND_LABEL, RELATIONS, RELATION_LABEL, STATUS, byPosition, hasStatus, statusLabel } from "../shared/vocabulary.mjs";
 
 export const PERSON = "Du";
 const json = (value) => (value === null || value === undefined ? null : JSON.stringify(value));
@@ -20,9 +23,10 @@ export function toItem(row) {
     origin: row.origin, url: row.url, file: row.file, fileName: row.file_name, mime: row.mime, review: !!row.review, created: row.created_at, updated: row.updated_at };
   if (row.position !== null) item.position = row.position;
   if (row.bibliography !== null) item.bibliography = JSON.parse(row.bibliography);
-  if (row.certainty !== null) item.certainty = row.certainty;
-  if (row.successor_id !== null) item.successor = row.successor_id;
   if (row.metadata !== null) item.metadata = JSON.parse(row.metadata);
+  // Marks of an earlier version, as long as the project has not been brought up to date.
+  if (row.certainty) item.certainty = row.certainty;
+  if (row.successor_id) item.successor = row.successor_id;
   return item;
 }
 
@@ -53,53 +57,9 @@ export function topics(db, project) {
 }
 
 /**
- * How well a finding or decision holds, and what replaced it. A successor makes
- * an entry outdated; any other judgement drops the successor.
- */
-function assess(db, project, id, kind, current, patch) {
-  let { certainty = current.certainty ?? null, successor = current.successor ?? null } = patch;
-  if (certainty !== null) oneOf(CERTAINTY, certainty, "Unbekannte Kennzeichnung");
-  if (!hasCertainty(kind)) {
-    if (patch.certainty || patch.successor) throw new UserError("Nur Erkenntnisse und Entscheidungen lassen sich als gesichert, unsicher oder überholt kennzeichnen.");
-    if (hasCertainty(current.kind) && db.get("SELECT 1 FROM items WHERE project_id = ? AND successor_id = ? LIMIT 1", project, id))
-      throw new UserError("Vor dem Artwechsel die Verweise auf diese Nachfolgerin lösen.");
-    return { certainty: null, successor: null };
-  }
-  if (patch.successor !== undefined && patch.successor !== null) {
-    if (patch.certainty !== undefined && patch.certainty !== "outdated") throw new UserError("Eine Nachfolgerin gibt es nur zu einer überholten Erkenntnis oder Entscheidung.");
-    const next = db.get("SELECT id, kind FROM items WHERE project_id = ? AND id = ? AND deleted IS NULL", project, identifier(patch.successor));
-    if (!next || next.id === id || !hasCertainty(next.kind)) throw new UserError("Die Nachfolgerin muss eine andere Erkenntnis oder Entscheidung desselben Projekts sein.");
-    const seen = new Set();
-    for (let step = next.id; step && !seen.has(step); step = db.get("SELECT successor_id AS id FROM items WHERE id = ?", step)?.id) {
-      if (step === id) throw new UserError("Die Nachfolgerin verweist bereits auf diesen Eintrag.");
-      seen.add(step);
-    }
-    certainty = "outdated";
-    successor = next.id;
-  }
-  return { certainty, successor: certainty === "outdated" ? successor : null };
-}
-
-/** The same rules for a whole project after a bulk change, entries in the trash included: they can return. */
-export function checkSuccessors(db, project) {
-  const entries = new Map(db.all("SELECT id, kind, certainty, successor_id AS next FROM items WHERE project_id = ?", project).map((row) => [row.id, row]));
-  const done = new Set();
-  for (const start of entries.values()) {
-    const path = new Set();
-    for (let row = start; row?.next && !done.has(row.id); row = entries.get(row.next)) {
-      if (path.has(row.id)) throw new UserError("Zyklus in den Nachfolgebeziehungen.");
-      path.add(row.id);
-      const next = entries.get(row.next);
-      if (!hasCertainty(row.kind) || row.certainty !== "outdated" || (next && !hasCertainty(next.kind)))
-        throw new UserError("Ungültige Nachfolgerin. Nur Erkenntnisse und Entscheidungen sind zulässig.");
-    }
-    for (const id of path) done.add(id);
-  }
-}
-
-/**
  * Adds one entry. Without a parent (or with "auto") it goes under the topic
- * that fits best. links: [{ to, relation }] leaves the new entry, [{ from, relation }] reaches it.
+ * that fits best. A new topic does not: descriptions sound alike, and nobody
+ * expects a main topic to end up below another. links: [{ to, relation }] leaves the new entry, [{ from, relation }] reaches it.
  */
 export function addItem(db, project, fields, { actor = PERSON, log = true, review = false, upload = false } = {}) {
   if (!isObject(fields)) throw new UserError("Ein Eintrag wird als Objekt angegeben.");
@@ -109,25 +69,22 @@ export function addItem(db, project, fields, { actor = PERSON, log = true, revie
     const { id: owner } = projectOf(db, project);
     let title = text(fields.title ?? "", "Titel", 500).trim();
     const body = text(fields.body ?? "", "Text");
-    const kind = oneOf(KINDS, fields.kind ?? guessKind(title, body), "Unbekannte Art");
+    const kind = oneOf(KINDS, kindNow(fields.kind, fields.status, body) ?? guessKind(title, body), "Unbekannte Art");
     if (!fields.kind) title = stripLabel(title);
     if (!title) throw new UserError("Titel fehlt");
-    const placed = fields.parent === undefined || fields.parent === "auto" ? suggestParent({ title, body, kind }, topics(db, owner)) : null;
+    const placed = kind !== "topic" && (fields.parent === undefined || fields.parent === "auto") ? suggestParent({ title, body, kind }, topics(db, owner)) : null;
     const parent = placed?.id ?? (fields.parent === "auto" ? null : checkParent(db, owner, fields.parent));
     const status = hasStatus(kind) ? oneOf(STATUS, fields.status ?? "open", "Unbekannter Status") : null;
-    const { certainty, successor } = assess(db, owner, null, kind, {}, { certainty: fields.certainty ?? undefined, successor: fields.successor ?? undefined });
     const at = now();
-    const id = Number(db.run(`INSERT INTO items(id, project_id, parent_id, kind, title, body, status, origin, url, file, file_name, mime, review, created_at, updated_at, bibliography, certainty, successor_id, metadata)
-      VALUES ((SELECT max(floor, coalesce((SELECT max(id) FROM items), 0)) + 1 FROM id_floor WHERE kind = 'items'),?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    const id = Number(db.run(`INSERT INTO items(id, project_id, parent_id, kind, title, body, status, origin, url, file, file_name, mime, review, created_at, updated_at, bibliography, metadata)
+      VALUES ((SELECT max(floor, coalesce((SELECT max(id) FROM items), 0)) + 1 FROM id_floor WHERE kind = 'items'),?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     owner, parent, kind, title, body, status, text(fields.origin ?? actor, "Herkunft", 200), webUrl(fields.url), fields.file ?? null, fields.fileName ?? null, fields.mime ?? null,
-    Number(review || fields.review === true), at, at, json(mergeBibliography(null, fields.bibliography)), certainty, successor, json(normalizeMetadata(fields.metadata))).lastInsertRowid);
+    Number(review || fields.review === true), at, at, json(mergeBibliography(null, fields.bibliography)), json(describedFields({ ...fields, kind, title, metadata: normalizeMetadata(fields.metadata) }, fields.description))).lastInsertRowid);
     for (const { from, to, relation = "relates" } of links) link(db, from ?? id, from ? id : to, relation, { actor, log: false });
     db.touch(owner, actor, log ? `${KIND_LABEL[kind]} „${title}“ hinzugefügt` : "", id, { upload });
     return { ...item(db, id), placedUnder: placed };
   });
 }
-
-const ASSESSED = { confirmed: "als gesichert gekennzeichnet", uncertain: "als unsicher gekennzeichnet", outdated: "als überholt gekennzeichnet" };
 
 /** Changes the fields `patch` names. `previous` holds what the editor saw; a field changed meanwhile is refused. */
 export function updateItem(db, id, patch, { actor = PERSON, review = false, ownerCompletion = false } = {}) {
@@ -152,7 +109,7 @@ export function updateItem(db, id, patch, { actor = PERSON, review = false, owne
       if (patch.previous !== undefined && error instanceof UserError && error.status === 400) error.details = { field };
       throw error;
     }
-    if (patch.kind !== undefined) next.kind = oneOf(KINDS, patch.kind, "Unbekannte Art");
+    if (patch.kind !== undefined) next.kind = oneOf(KINDS, kindNow(patch.kind, patch.status ?? before.status, patch.body ?? before.body), "Unbekannte Art");
     next.status = !hasStatus(next.kind) ? null : patch.status !== undefined ? oneOf(STATUS, patch.status, "Unbekannter Status") : next.status ?? "open";
     if (ownerCompletion && before.kind === "task" && next.kind === "task" && before.status !== "done" && next.status === "done") endClaim(db, id, actor);
     else guardTask(db, before, next);
@@ -165,20 +122,18 @@ export function updateItem(db, id, patch, { actor = PERSON, review = false, owne
     }
     if (patch.bibliography !== undefined) next.bibliography = mergeBibliography(before.bibliography, patch.bibliography);
     if (patch.metadata !== undefined) next.metadata = normalizeMetadata(patch.metadata);
-    Object.assign(next, assess(db, before.project, before.id, next.kind, before, patch));
+    if (patch.description !== undefined) next.metadata = describedFields(next, patch.description);
     const differs = (key) => json(next[key]) !== json(before[key]);
     if (["title", "body", "url"].some(differs)) changes.push("bearbeitet");
     if (differs("metadata")) changes.push("Angaben bearbeitet");
     if (differs("kind")) changes.push(`ist jetzt ${KIND_LABEL[next.kind]}`);
     if (differs("status") && next.status) changes.push(statusLabel(next));
     if (differs("bibliography")) changes.push("Angaben zur Quelle bearbeitet");
-    if (differs("certainty")) changes.push(ASSESSED[next.certainty] ?? "Kennzeichnung entfernt");
-    else if (differs("successor")) changes.push("Nachfolgerin geändert");
     if (!changes.length) return before;
     if (next.status === "done" && differs("status")) endDelegations(db, before.project, before.id);
-    db.run("UPDATE items SET parent_id=?, kind=?, title=?, body=?, status=?, url=?, review=?, updated_at=?, position=?, bibliography=?, certainty=?, successor_id=?, metadata=? WHERE id=?",
+    db.run("UPDATE items SET parent_id=?, kind=?, title=?, body=?, status=?, url=?, review=?, updated_at=?, position=?, bibliography=?, metadata=? WHERE id=?",
       next.parent, next.kind, next.title, next.body, next.status, next.url, Number(review || before.review), now(), next.position ?? null,
-      json(next.bibliography), next.certainty, next.successor, json(next.metadata), before.id);
+      json(next.bibliography), json(next.metadata), before.id);
     db.touch(before.project, actor, `„${next.title}“: ${changes.join(", ")}`, before.id);
     return item(db, before.id);
   });
@@ -229,6 +184,13 @@ export function separatePositions(db, project) {
 
 export const links = (db, project) => db.all(`SELECT l.id, l.from_id AS "from", l.to_id AS "to", l.relation FROM links l
   JOIN items a ON a.id = l.from_id AND a.deleted IS NULL JOIN items b ON b.id = l.to_id AND b.deleted IS NULL WHERE l.project_id = ? ORDER BY l.id`, project);
+
+/** Where everything stands, by the rule the app follows: `byId`, `below` (entry → its children) and `topics` (task → all it belongs to). */
+export function placesOf(db, project) {
+  const rows = db.all("SELECT id, kind, parent_id AS parent, title FROM items WHERE project_id = ? AND deleted IS NULL", project), byId = new Map(rows.map((row) => [row.id, row]));
+  const joined = db.all(`SELECT relation, from_id AS "from", to_id AS "to" FROM links WHERE project_id = ? AND relation = 'relates' ORDER BY id`, project);
+  return { byId, below: Map.groupBy(rows, ({ parent }) => parent), topics: taskTopics(rows, joined) };
+}
 
 /** Connects two entries. A connection that already exists stays as it is and changes nothing. */
 export function link(db, from, to, relation = "relates", { actor = PERSON, log = true } = {}) {

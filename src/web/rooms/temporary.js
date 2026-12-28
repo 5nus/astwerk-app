@@ -1,9 +1,11 @@
 // The temporary area: prompts, drafts and files that are not knowledge yet. It
 // lies apart from the map. Each entry is deleted at its time, seven days unless
 // chosen otherwise, if nobody keeps it; the server sees to that.
-import { $, $$, ACTIONS, FILE_MIB, S, api, ask, createOnce, date, entryLine, excerpt, fileUrl, formatDate, go, guard, html, icon, kindLabel, msg, openDialog, popMenu, publicView, reload, rich, serverText, t, tc, tn, toast, topicOptions, uploadOnce } from "../core.js";
+import { $, $$, ACTIONS, FILE_MIB, S, api, ask, createOnce, date, entryLine, excerpt, fileUrl, formatDate, go, guard, html, icon, kindLabel, msg, openDialog, popMenu, publicView, reload, rich, serverText, t, tc, tn, toast, topicOptions, uploadOnce, item } from "../core.js";
 import { openItem } from "../parts.js";
+import { missingDescription } from "../../shared/descriptions.mjs";
 import { roomMark } from "./rooms.js";
+import { chosenSpace, selectedSpace, selectSpace, spaceBar, spaceField, spaceFor } from "./temporary-spaces.js";
 
 const WEEK = 10080, MINUTE = 60_000;
 /** How long an entry stays, in minutes: as a choice, and as something to do. */
@@ -41,13 +43,14 @@ function card(entry) {
       ${(body || entry.url) && act("temp-copy", "copy", t("Copy text"))}${act("temp-keep", "keep", t("Keep in project"))}${act("temp-delete", "trash", t("Delete"))}</footer></li>`;
 }
 
-export function temporarySurface({ list }, { style }) {
+export function temporarySurface({ list: all }, { style }) {
+  const id = selectedSpace()?.id ?? null, list = all.filter(entry => (entry.workspace ?? null) === id);
   const first = list.length > 0 && list.reduce((a, b) => (a.expires < b.expires ? a : b)).expires, add = html`type="button" data-act="temp-add"`;
   const summary = first ? rich("{entries} · Next expiry {time}", { entries: entryLine(list.length), time: clock(first) }) : t("Empty");
   return html`<section class="board-temp" aria-label="${t("Temporary work area")}" style="${style}"><div class="task-surface"><header><div class="room-title">${roomMark("temp")}<div><h2>${t("Temporary")}</h2> <span>${summary}</span></div></div>
       <span class="temp-summary">${first ? summary : t("For later · not part of the knowledge tree")}</span>${!publicView && html`<button type="button" data-act="scratchpad" title="${t("Scratchpad for permanent notes")}">${icon("note", 16)}<span>${t("Scratchpad")}</span></button>
-      <button class="temp-add" ${add}>${icon("plus", 17)}<span>${tc("temporary", "Save")}</span></button>`}</header>
-    <div class="temp-list" data-scroll-column>${first ? html`<div class="board-scroll"><ul class="temp-grid">${list.map(card)}</ul></div>` : html`<div class="temp-empty">
+      <button class="temp-add" ${add} title="${t("Add something")}">${icon("plus", 17)}<span>${tc("temporary", "Save")}</span></button>`}</header>
+    ${spaceBar(list)}<div class="temp-list" data-scroll-column>${first ? html`<div class="board-scroll"><ul class="temp-grid">${list.map(card)}</ul></div>` : html`<div class="temp-empty">
       <p>${t("Keep prompts, drafts and files here until you’re ready to file them. They expire after seven days by default.")}</p>${!publicView && html`<button class="btn" ${add}>${icon("plus", 15)} ${t("Add something")}</button>`}</div>`}</div></div></section>`;
 }
 
@@ -88,20 +91,25 @@ async function added({ count, failed }) {
   if (failed) toast(failed, "error");
 }
 /** Files dropped or pasted into the temporary area, with the usual lifetime. */
-export const temporaryFiles = guard(async (files) => added(await send(files)));
+export const temporaryFiles = guard(async (files) => {
+  const workspace = selectedSpace()?.id;
+  await added(await send(files, workspace ? { workspace } : {}));
+});
 
 export async function addTemporaryDialog(prefill = "") {
   const target = url(), generation = S.data.generation;
-  let done;
+  let done, workspace;
   const save = async () => {
+    workspace = chosenSpace();
     const title = $("#tp-title").value.trim(), body = $("#tp-body").value, files = [...$("#tp-files").files], life = lifetime(), text = !!body.trim() || (!!title && !files.length);
+    if (workspace) life.workspace = workspace;
     if (text) await createOnce("POST", target, { title: title || undefined, body, ...life });
     done = await send(files, { ...life, ...(!text && title && files.length === 1 && { title }) }, target + "/files", generation);
     done.count += Number(text);
     if (!done.count) throw new Error(done.failed);
   };
   const closed = openDialog(html`<h2>${t("Save temporarily")}</h2><p class="hint">${t("This item stays outside the mind map and expires at the selected time.")}</p>
-    <input id="tp-title" placeholder="${t("Title (optional)")}" autocomplete="off" aria-label="${t("Title")}">
+    ${spaceField(selectedSpace()?.id)}<input id="tp-title" placeholder="${t("Title (optional)")}" autocomplete="off" aria-label="${t("Title")}">
     <textarea id="tp-body" rows="9" placeholder="${t("Prompt, draft or note…")}" aria-label="${t("Text")}">${prefill}</textarea>
     <label class="field"><span>${t("Files")}</span><input type="file" id="tp-files" multiple></label>${lifetimes(t("Delete after"))}
     <div class="actions"><button value="cancel" formnovalidate class="btn">${t("Cancel")}</button><button value="go" class="btn primary" id="tp-go" disabled>${tc("temporary", "Save")}</button></div>`, true, save);
@@ -109,7 +117,7 @@ export async function addTemporaryDialog(prefill = "") {
   $("#dialog form").addEventListener("input", ready);
   ready();
   $(prefill ? "#tp-title" : "#tp-body").focus();
-  if (await closed === "go") await added(done);
+  if (await closed === "go") { selectSpace(workspace); await added(done); }
 }
 
 // ── One entry ───────────────────────────────────────────────
@@ -150,12 +158,12 @@ async function open(entry) {
       await change(revision => api("DELETE", url(id, `?revision=${revision}`)));
       return;
     }
-    next = await change(revision => api("PATCH", url(id), { revision, title: $("#tp-title").value, body: $("#tp-body").value, url: $("#tp-url").value || null, ...lifetime() }));
+    next = await change(revision => api("PATCH", url(id), { revision, title: $("#tp-title").value, body: $("#tp-body").value, url: $("#tp-url").value || null, workspace: chosenSpace(), ...lifetime() }));
   };
   const closed = openDialog(html`<h2>${t("Temporary entry")}</h2><input id="tp-title" value="${title}" required autocomplete="off" aria-label="${t("Title")}">
     <textarea id="tp-body" rows="12" aria-label="${t("Text")}" placeholder="${t("Text…")}">${body}</textarea>
     <input id="tp-url" type="url" value="${entry.url}" placeholder="${t("Web address (optional)")}" aria-label="${t("Address")}">${file && html`<p><a href="${fileUrl(entry)}" download="${fileName}">${icon("download", 14)} ${fileName}</a></p>`}
-    <p class="hint">${name ? t("Filed by {name} on {date} · Expires on {time}", when) : t("Filed on {date} · Expires on {time}", when)}</p>${lifetimes(t("Deletion time"), true)}
+    ${spaceField(entry.workspace)}<p class="hint">${name ? t("Filed by {name} on {date} · Expires on {time}", when) : t("Filed on {date} · Expires on {time}", when)}</p>${lifetimes(t("Deletion time"), true)}
     <details id="tp-now" hidden><summary>${t("Version saved on the board")}</summary><pre></pre></details>
     <div class="actions temp-actions"><button value="delete" formnovalidate class="btn danger">${t("Delete")}</button><button type="button" class="btn" id="tp-copy">${icon("copy", 15)} ${t("Copy text")}</button>
       <button value="keep" class="btn">${t("Keep in project…")}</button><button value="cancel" formnovalidate class="btn">${t("Cancel")}</button><button value="go" class="btn primary">${t("Save")}</button></div>`, true, save);
@@ -163,6 +171,7 @@ async function open(entry) {
   const value = await closed;
   if (value === "delete") { await reload(); return toast(t("Deleted")); }
   if (!next) return;
+  selectSpace(next.workspace);
   await reload();
   if (value === "keep" && (project.id !== S.data?.project.id || generation !== S.data.generation))
     throw new Error(t("The project has changed in the meantime. Check the current state and confirm again."));
@@ -171,17 +180,34 @@ async function open(entry) {
 }
 
 async function keep(entry) {
-  const change = changing(entry);
+  const change = changing(entry), space = spaceFor(entry.workspace);
+  if (space && item(space.topic)?.kind !== "topic") {
+    toast(t("Choose a new branch"), "error");
+    return ACTIONS["temp-space-edit"]();
+  }
+  const { project, generation } = S.data;
   let made;
   const save = async () => {
     const parent = $("#tk-parent").value;
-    made = await change((revision) => api("POST", url(entry.id, "/keep"), { revision, title: $("#tk-title").value, kind: $("#tk-kind").value || undefined, parent: parent === "auto" ? parent : Number(parent) || null }));
+    const description = field.disabled ? undefined : field.value.trim() || undefined;
+    made = await change((revision) => api("POST", url(entry.id, "/keep"), { revision, title: $("#tk-title").value, kind: kind.value || undefined, description, parent: parent === "auto" ? parent : Number(parent) || null }));
   };
-  if (!await ask(t("Keep in project"), html`<p class="hint">${t("This entry will stay in the project and will no longer expire.")}</p><input id="tk-title" value="${entry.title}" required autocomplete="off" aria-label="${t("Title")}">
-    <label class="field"><span>${t("File in")}</span><select id="tk-parent">${topicOptions("auto")}</select></label>
-    <label class="field"><span>${t("Kind")}</span><select id="tk-kind"><option value="">${t("Automatic")}</option>${["document", "note", "source", "finding", "question", "decision", "task"].map((kind) => html`<option value="${kind}">${kindLabel(kind)}</option>`)}</select></label>`, t("Apply"), { save })) return;
+  const confirmation = ask(t("Keep in project"), html`<p class="hint">${t("This entry will stay in the project and will no longer expire.")}</p><input id="tk-title" value="${entry.title}" required autocomplete="off" aria-label="${t("Title")}">
+    <label class="field"><span>${t("File in")}</span><select id="tk-parent">${topicOptions(space?.topic ?? "auto")}</select></label>
+    <label class="field"><span>${t("Kind")}</span><select id="tk-kind"><option value="">${t("Automatic")}</option>${["document", "note", "source", "task"].map((kind) => html`<option value="${kind}">${kindLabel(kind)}</option>`)}</select></label>
+    <label class="field"><span>${t("Description for a file or document (optional)")}</span><textarea rows="2" id="tk-description" maxlength="1000"></textarea></label>`, t("Apply"), { save });
+  const field = $("#tk-description"), kind = $("#tk-kind");
+  kind.onchange = () => {
+    const document = kind.value ? kind.value === "document" : !!entry.body || !entry.url;
+    field.parentElement.hidden = field.disabled = !entry.file && !document;
+  };
+  kind.onchange();
+  if (!await confirmation) return;
   await reload();
-  toast(t("“{title}” saved to the project", made), "", { label: t("Open"), run: () => openItem(made.id) });
+  if (project.id !== S.data?.project.id || generation !== S.data.generation) return;
+  const message = t("“{title}” saved to the project", made), missing = missingDescription(made);
+  toast(missing ? message + " · " + t("Description needed") : message, "", { label: missing ? t("Review") : t("Open"),
+    run: () => { if (project.id === S.data?.project.id && generation === S.data.generation) openItem(made.id); } });
 }
 
 async function remove(entry) {

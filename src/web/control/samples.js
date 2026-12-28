@@ -33,11 +33,11 @@ const GLOSSARY = {
 const IMPORTS = { key: "imports", title: "Importfehler bei alten Exportdateien beheben", stale: [msg("Prerequisite tasks")], at: at(300), by: "Codex", completed: "Migration ergänzt, Regressionstest grün." };
 
 /** In the order whoever takes over needs it. */
-const FIELDS = { goal: msg("Goal"), completed: msg("Achieved"), next: msg("Next step"), questions: msg("Open questions"), blockers: msg("Obstacles"), risks: msg("Risks and assumptions"), context: msg("Context"), rejected: msg("Rejected") };
+const FIELDS = { goal: msg("Goal"), completed: msg("Achieved"), next: msg("Next step"), questions: msg("Still open"), blockers: msg("Obstacles"), risks: msg("Risks and assumptions"), context: msg("Context"), rejected: msg("Rejected") };
 const list = (classes, entries) => html`<ul class="${classes}">${entries}</ul>`, bullets = (entries) => list("", entries.map((entry) => html`<li>${entry}</li>`));
 const line = (label, text) => html`<p class="cc-next"><span>${label}</span>${text}</p>`, left = ({ left: minutes }) => t("{minutes} min left", { minutes });
 function checkpoint({ at, by, version, revision, decisions, tests, refs, ...said }) {
-  const rows = [...Object.entries(FIELDS).map(([key, label]) => [t(label), said[key]]), [t("Decisions"), decisions && bullets(decisions.map(([decision, reason]) => html`<b>${decision}</b> – ${reason}`))],
+  const rows = [...Object.entries(FIELDS).map(([key, label]) => [t(label), said[key]]), [t("Settled"), decisions && bullets(decisions.map(([decision, reason]) => html`<b>${decision}</b> – ${reason}`))],
     [t("Checks"), tests && bullets(tests)], [t("References"), refs?.map((ref) => html`<code>${ref}</code>`)]];
   return html`<dl class="cc-cp">${rows.map(([label, value]) => value && html`<dt>${label}</dt><dd>${value}</dd>`)}</dl><p class="cc-dim">${t("Checkpoint {version}", { version })} · ${t("Project revision R{revision}", { revision })} · ${by} · ${ago(at)}</p>`;
 }

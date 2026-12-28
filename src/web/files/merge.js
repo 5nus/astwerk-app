@@ -56,7 +56,7 @@ function plan(keep, other, retained) {
   return [!added ? t("The merged entry has no text.") : added === stays ? t("Both texts are identical and will appear only once.") : t("Its text is appended to the remaining one under the heading “{title}”.", other),
     below && t("Sub-entries move along: {count}.", { count: below }), linked && t("Links move along: {count}.", { count: linked }),
     other.file && !keep.file && t("Its file is taken over."), other.url && !keep.url && t("Its address is taken over."),
-    retained && t("Because the address, file, details, assessment or a direct link differs, it is also kept as a sub-entry."),
+    retained && t("Because the address, file or details differ, it is also kept as a sub-entry."),
     t("“{title}” goes to the trash. This can be undone; earlier versions stay in the version history.", other)].filter(Boolean);
 }
 
@@ -85,7 +85,7 @@ async function compare(into, from, message) {
     <div class="mg-columns">${side(keep, true)}${side(other)}</div>
     <div class="mg-options">
       <button value="swap" class="btn small" id="mg-swap" ${trail(other.id).includes(keep) && "disabled"}>${t("Swap direction")}</button>
-      ${choice(t("Title afterwards"), "mg-title", both("title"))}${choice(t("Status afterwards"), "mg-status", states, (state) => stateLabel(keep.kind, state))}
+      ${choice(t("Title afterwards"), "mg-title", both("title"))}${choice(t("Status afterwards"), "mg-status", states, (state) => stateLabel(state))}
     </div>
     ${references.length > 0 && html`<fieldset class="mg-references"><legend>${t("Update references in other projects")}</legend>
       <p class="muted">${t("Unchecked projects will keep the old links. Undo applies to all selected projects.")}</p>

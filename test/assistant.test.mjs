@@ -3,39 +3,17 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
+import { setTimeout as wait } from "node:timers/promises";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { createServer } from "../src/server/http.mjs";
 import { openWorkspace } from "../src/server/workspace.mjs";
 import { startInstance } from "../tools/instance.mjs";
-import { aiPrograms, note } from "./ai-program.mjs";
+import { note } from "./ai-program.mjs";
+import { assistant, only, ROOT, until } from "./assistant-fixture.mjs";
 
-const ROOT = path.resolve(import.meta.dirname, ".."), POSIX = process.platform !== "win32", wait = (ms) => new Promise((done) => setTimeout(done, ms));
-async function until(check, what) { for (const end = Date.now() + 10_000; Date.now() < end; await wait(20)) { const found = await check(); if (found) return found; } assert.fail(`Never happened: ${what}`); }
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
-
-/** Astwerk with both stand-in programs. `allow` tests the connection and switches the assistant on for projects. */
-async function assistant(t, { names, data } = {}) {
-  const app = await startInstance(ROOT, { data }), programs = data ? null : aiPrograms(path.join(app.dir, "app-konfiguration"), names);
-  t.after(() => app.stop());
-  const ok = async (method, url, body) => { const { status, body: answer } = await app.call(method, `/api${url}`, body); assert.equal(status, 200, `${method} ${url}: ${JSON.stringify(answer)}`); return answer; };
-  const refused = async (status, method, url, body) => { const answer = await app.call(method, `/api${url}`, body); assert.equal(answer.status, status, `${method} ${url}: ${JSON.stringify(answer.body)}`); return answer.body.error; };
-  const choice = (more) => ({ provider: "codex", mode: "chatbot", model: "model-large", read: true, ...more });
-  return { app, programs, ok, refused, choice, dir: app.dir,
-    async allow(projects, more) { await ok("POST", "/assistant/test", choice(more)); return ok("PUT", "/assistant", { enabled: true, ...choice(more), projects }); },
-    /** A project with entries: { id, entries }. */
-    async project(name, ...entries) { const { id } = await ok("POST", "/projects", { name }), made = []; for (const entry of entries) made.push((await ok("POST", `/projects/${id}/items`, { kind: "note", parent: null, ...entry })).id); return { id, entries: made }; },
-    /** Changes the project itself, or puts it away. */
-    async change(id, body, method = "PATCH", what = "") { return ok(method, `/projects/${id}${what}`, { ...body, expected_revision: (await ok("GET", `/projects/${id}`)).project.rev }); },
-    async edit(id, entry, fields) { return ok("PATCH", `/items/${entry}`, { ...fields, expected_revision: (await ok("GET", `/projects/${id}`)).items.find((item) => item.id === entry).item_revision }); },
-    look: (id) => ok("POST", `/assistant/${id}/analyze`, {}), map: (id) => ok("GET", `/assistant/${id}`),
-    /** What the model was asked about projects so far, as the data it got. */
-    asked: () => programs.calls("question").map(({ input }) => JSON.parse(JSON.parse(input.slice(input.indexOf('[{"role"')))[0].content)),
-    store: (fn) => { const db = new DatabaseSync(path.join(app.dir, "astwerk.db")); try { return fn(db); } finally { db.close(); } } };
-}
-const only = { skip: !POSIX && "the stand-in programs need a POSIX system" };
 
 test("The assistant is off until model, test, projects and reading are chosen", only, async (t) => {
   const { ok, refused, choice, project, change, look, map, programs } = await assistant(t), open = await project("Ausleihe", { title: "Die Bibliothek öffnet sonntags" }), locked = await project("Gesperrt", { title: "Geheim" }), old = await project("Alt", { title: "Abgeschlossen" });
@@ -94,7 +72,7 @@ test("Wrong input is refused, whatever it is", only, async (t) => {
 });
 
 test("It looks at a chosen project once for every change and keeps what it said", only, async (t) => {
-  const { ok, project, edit, change, allow, look, map, programs, asked, store } = await assistant(t), { id, entries: [entry, next] } = await project("Ausleihe", { title: "Die Bibliothek öffnet sonntags", kind: "decision" }, { title: "Umbau" }), empty = await project("Leer"), other = await project("Privat", { title: "Nicht freigegeben" });
+  const { ok, project, edit, change, allow, look, map, programs, asked, store } = await assistant(t), { id, entries: [entry, next] } = await project("Ausleihe", { title: "Die Bibliothek öffnet sonntags", kind: "note" }, { title: "Umbau" }), empty = await project("Leer"), other = await project("Privat", { title: "Nicht freigegeben" });
   await allow([id, empty.id]);
   const before = await ok("GET", `/projects/${id}`);
   await look(empty.id);
@@ -134,12 +112,12 @@ test("It looks at a chosen project once for every change and keeps what it said"
   assert.deepEqual([(await look(id)).newId, (await map(id)).annotations.length], [undefined, 1]);
   assert.equal(store((db) => db.prepare("SELECT count(*) AS n FROM assistant_ink").get().n), 1);
   assert.equal(programs.calls("question").length, 4);
-  // A decision that no longer holds must not look like one that does.
-  await edit(id, entry, { certainty: "outdated" });
+  // What no longer holds must not look like something that does, also when something else has changed.
+  await edit(id, entry, { body: "Das gilt nicht mehr." });
   await look(id);
   await edit(id, next, { body: "Später" });
   await look(id);
-  assert.deepEqual(asked().slice(-2).map(({ delta, unchanged }) => [...delta, ...unchanged].find((each) => each.id === entry).certainty), ["outdated", "outdated"]);
+  assert.deepEqual(asked().slice(-2).map(({ delta, unchanged }) => [...delta, ...unchanged].find((each) => each.id === entry).excerpt), ["Das gilt nicht mehr.", "Das gilt nicht mehr."]);
   assert.deepEqual([(await map(other.id)).enabled, (await look(other.id)).annotations], [false, []]);
 });
 
@@ -260,37 +238,6 @@ test("What changes during a look waits for the next one", only, async (t) => {
   await until(() => programs.calls("question").length === 3, "a look");
   await change(id, { aiAccess: "none" });
   assert.deepEqual([(await late).annotations.length, (await late).running, (await late).enabled, programs.calls("review").length], [1, false, false, 1]);
-});
-
-test("Notes can be moved, put away, brought back and turned into entries", only, async (t) => {
-  const { ok, refused, project, allow, look, map, programs } = await assistant(t), { id } = await project("Ausleihe", { title: "Eintrag 0" }), other = await project("Anderes", { title: "Eintrag" });
-  await allow([id]);
-  const texts = ["Erster Gedanke zur Rückgabe. Ein Automat könnte sonntags reichen, wenn er gewartet wird.", "Lesesaal zuerst öffnen?", "Spenden decken nur Januar.", "Barrierefreier Eingang fehlt noch völlig."];
-  for (const [at, text] of texts.entries()) { programs.set({ answers: [note(text)] }); await look(id); await ok("POST", `/projects/${id}/items`, { title: `Eintrag ${at + 1}`, kind: "note", parent: null }); }
-  const { annotations: [fourth, third, second] } = await map(id), hidden = async () => (await ok("GET", "/assistant")).analyses[0].hiddenNotes, act = (note, body, where = id) => ok("PATCH", `/assistant/${where}/${note}`, body);
-  assert.deepEqual([(await map(id)).annotations.length, (await hidden()).map(({ text }) => text)], [3, [texts[0]]], "three at most, the oldest goes");
-  await act(fourth.id, { action: "move", x: 120.5, y: -40 });
-  assert.deepEqual((({ x, y }) => [x, y])((await map(id)).annotations[0]), [120.5, -40]);
-  await refused(400, "PATCH", `/assistant/${id}/${fourth.id}`, { action: "move", x: 1 });
-  await refused(409, "PATCH", `/assistant/${other.id}/${fourth.id}`, { action: "hide" });
-
-  // One comes back, the oldest visible one makes room.
-  const [{ id: first }] = await hidden();
-  await refused(404, "POST", `/assistant/${other.id}/restore`, { id: first });
-  const back = await ok("POST", `/assistant/${id}/restore`, { id: first });
-  assert.deepEqual([back.annotations.map(({ id }) => id), back.hidden], [[fourth.id, third.id, first], [{ id: second.id, text: second.text }]]);
-  assert.deepEqual(await hidden(), back.hidden);
-  await act(first, { action: "todo" });
-  await refused(409, "PATCH", `/assistant/${id}/${first}`, { action: "todo" });
-  await act(third.id, { action: "note" });
-  await act(fourth.id, { action: "discard" });
-  const { items } = await ok("GET", `/projects/${id}`), made = items.filter(({ title }) => !title.startsWith("Eintrag")).map(({ kind, title, body }) => [kind, title, body]);
-  assert.deepEqual(made, [["task", "Erster Gedanke zur Rückgabe.", texts[0]], ["note", texts[2], ""]]);
-  assert.deepEqual([(await map(id)).annotations, (await hidden()).length], [[], 1]);
-  await refused(404, "POST", `/assistant/${id}/restore`, { id: fourth.id });
-  // Thrown away is not forgotten, so it is not said again.
-  programs.set({ answers: [note(texts[3])] });
-  assert.equal((await look(id)).newId, undefined);
 });
 
 test("An agent looks things up, and a large project stays small enough", only, async (t) => {
@@ -488,69 +435,28 @@ test("M5: a hard board stop releases the lease, closes the model and allows an i
   }
 });
 
-test("M6/F14: converting a model note to task or note never splits the boundary grapheme", only, async t => {
-  const { allow, ok, project, look, programs, dir, app } = await assistant(t);
-  const cases = [];
-  for (const action of ["todo", "note"]) for (const [prefix, symbol] of [[178, "🌳"], [179, "🌳"], [178, "e\u0301"], [179, "e\u0301"], [178, "👩‍🔬"]]) {
-    const { id } = await project("Fall " + cases.length, { title: "Eintrag" });
-    const first = "a".repeat(prefix);
-    cases.push({ id, action, text: first + symbol + " Inhalt", expected: first + (prefix + symbol.length <= 180 ? symbol : "") });
-  }
-  await allow(cases.map(row => row.id));
-  for (const { id, action, text } of cases) {
-    programs.set({ answers: [note(text)] });
-    const { newId } = await look(id);
-    assert.ok(newId);
-    await ok("PATCH", `/assistant/${id}/${newId}`, { action });
-  }
-  const exit = new Promise(resolve => app.child.once("exit", resolve));
-  app.child.kill();
-  await exit;
-  const copy = new DatabaseSync(path.join(dir, "astwerk.db"), { readOnly: true });
-  try {
-    for (const { id, action, text, expected } of cases) {
-      const row = copy.prepare("SELECT kind, title, body FROM items WHERE project_id = ? ORDER BY id DESC LIMIT 1").get(id);
-      assert.deepEqual([row.kind, row.title, row.body], [action === "todo" ? "task" : "note", expected, text]);
-    }
-  } finally { copy.close(); }
-});
-
-test("Filing permissions are local to the board and pick up MCP work saved while it was closed", only, async t => {
-  const data = fs.mkdtempSync(path.join(process.env.TMPDIR ?? "/tmp", "astwerk-filing-mcp-"));
-  const first = await assistant(t, { data }), programs = aiPrograms(path.join(data, "app-konfiguration"));
-  const { id, entries: [topic] } = await first.project("Bibliothek", { kind: "topic", title: "Leseabend" });
-  const url = `/assistant/${id}/filing`, pathOf = `/projects/${id}`;
-  await first.allow([id]);
-  const { generation } = await first.ok("GET", url), expected_revision = (await first.ok("GET", pathOf)).project.rev;
-  const grant = { enabled: true, confirmed: true, generation, expected_revision };
-  await first.refused(400, "PUT", url, { ...grant, operations: [] });
-  await first.refused(403, "PUT", url, { ...grant, confirmed: false });
-  await first.refused(409, "PUT", url, { ...grant, expected_revision: expected_revision + 1 });
-  assert.equal((await first.ok("PUT", url, grant)).automatic, true);
-  await first.app.stop();
-  const client = new Client({ name: "test", version: "1" });
-  await client.connect(new StdioClientTransport({ command: process.execPath, args: [path.join(ROOT, "bin/astwerk.mjs"), "mcp", "--data", data],
-    env: { ...process.env, ASTWERK_ENV: "test" }, stderr: "ignore" }));
-  const use = async (name, args) => {
-    const { content, isError } = await client.callTool({ name, arguments: { project: id, ...args } });
-    assert.ok(!isError, content[0].text);
-    return JSON.parse(content[0].text)[0].id;
-  };
-  const quote = "Bitte noch Lesekarten drucken.";
-  try {
-    assert.deepEqual((await client.listTools()).tools.filter(tool => tool.name.includes("filing")).map(tool => tool.name), ["suggest_filing"]);
-    const todo = await use("add_items", { items: [{ kind: "task", title: "Leseabend ankündigen", parent: null }] });
-    const upload = await use("save_files", { parent: null, files: [{ name: "protokoll.txt", text: quote }] });
-    assert.equal(programs.calls("question").length, 0);
-    programs.set({ answers: [{ say: { groups: [{ topic, add: [{ upload, quote, title: "Lesekarten drucken" }] }] } }, { say: { keep: [1] } }] });
-    const next = await assistant(t, { data });
-    try {
-      const result = await until(async () => (await next.ok("GET", url)).last, "queued upload reviewed");
-      assert.deepEqual([result.checked, result.created, result.filed], [1, 1, 1]);
-      const { todos, links } = await next.ok("GET", pathOf);
-      assert.deepEqual(todos.assignments[todo], todos.assignments[result.newTasks[0]]);
-      assert.ok(links.some(link => link.from === upload && link.to === result.newTasks[0] && link.relation === "supports"));
-      assert.equal(programs.calls("question").length, 2);
-    } finally { await next.app.stop(); }
-  } finally { await client.close(); fs.rmSync(data, { recursive: true, force: true }); }
+test("only an explicitly image-capable model receives an image and no suggested caption is saved automatically", only, async t => {
+  const { attach } = await import("../src/server/capture.mjs"), { png } = await import("./files.mjs");
+  const description = "Green sample for the garden wall colour comparison.", capabilities = ["completion"];
+  const { ok, call, sent, db } = await services(t, ({ pathname }, body) => {
+    if (pathname === "/api/tags") return { models: [{ name: "local", size: 20, capabilities }] };
+    return { done: true, message: { content: body.messages.some(message => message.images) ? JSON.stringify({ description, quote: null }) : codeIn(body.messages) } };
+  });
+  const choice = { provider: "ollama", model: "local", mode: "chatbot", read: true };
+  const { id } = await ok("POST", "/projects", { name: "Wand" }), bytes = png(60, 40);
+  const [entry] = attach(db, id, { name: "example.png", mime: "image/png", bytes, parent: null });
+  await ok("POST", "/assistant/test", choice);
+  await ok("PUT", "/assistant", { enabled: true, ...choice, projects: [id] });
+  const { generation } = await ok("GET", `/assistant/${id}/filing`), { project: { rev } } = await ok("GET", "/projects/" + id);
+  const request = () => call("POST", `/assistant/${id}/description`, { item: entry.id, item_revision: entry.item_revision, expected_revision: rev, generation, confirmed: true });
+  const denied = await request();
+  assert.equal(denied.status, 400);
+  assert.match(denied.body.error, /Bildunterstützung/);
+  assert.ok(!JSON.stringify(sent).includes(bytes.toString("base64")));
+  capabilities.push("vision");
+  const result = await request();
+  assert.equal(result.status, 200);
+  assert.deepEqual(result.body.suggestion, { description });
+  assert.deepEqual(sent.at(-1).body.messages[1].images, [bytes.toString("base64")]);
+  assert.ok(!JSON.stringify(await ok("GET", "/projects/" + id)).includes(description));
 });

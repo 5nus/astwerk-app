@@ -5,13 +5,16 @@
 import assert from "node:assert/strict";
 import { after } from "node:test";
 import * as playwright from "playwright-core";
-import { startInstance } from "../../tools/instance.mjs";
+import { projectWith, startInstance } from "../../tools/instance.mjs";
 
 const name = process.env.ASTWERK_TEST_BROWSER ?? "chromium";
 let running;
 const browser = () => (running ??= playwright[name].launch({ executablePath: process.env[name.toUpperCase()] }));
 // A launch failure already failed the test. Only close a running browser.
 after(() => running?.then((instance) => instance.close(), () => {}));
+
+/** A project about a garden, with a topic for each of its parts. */
+export const garden = (app, name = "Garden") => projectWith(app, name, ["Beds and vegetables", "Trees and hedges", "Irrigation", "Paths and fence", "Garden shed"]);
 
 /** `start`: nothing is there yet and the first steps are kept, which are otherwise put away. `quiet`: errors the test expects on the page. */
 export async function astwerk(t, { relay, phone = false, language = "en", start = false, quiet = null, context: more = {} } = {}) {
@@ -28,7 +31,7 @@ export async function astwerk(t, { relay, phone = false, language = "en", start 
   page.setDefaultTimeout(8000);
   page.on("pageerror", (error) => { if (!quiet?.test(error.message)) errors.push(error.message); });
   const call = async (method, url, body) => { const answer = await app.call(method, url, body); assert.equal(answer.status, 200, `${method} ${url}: ${JSON.stringify(answer.body).slice(0, 300)}`); return answer.body; };
-  const { id: project } = start ? {} : await call("POST", "/api/projects", { name: "Garden", template: true });
+  const project = start ? undefined : await garden(app);
   const open = async (view = "tree", id = project) => { await page.goto(`${app.base}/#/p/${id}/${view}`); await page.locator("#view > *:not(.waiting)").first().waitFor(); };
   const items = async (id = project) => (await call("GET", `/api/projects/${id}`)).items;
   return { app, base: app.base, context, page, call, project, open, items };

@@ -38,12 +38,12 @@ export function listEvents(db, project, { types = [], agent, reads, before, ...o
     AND (c.op IN (SELECT value FROM json_each(?)) OR (? AND c.op = 'updated' AND instr(c.fields, '"status"') > 0)))`, JSON.stringify(known.flatMap((type) => TYPES[type])), Number(known.includes("status")));
   const rows = db.all(`SELECT e.* FROM history_events e WHERE ${where.join(" AND ")} ORDER BY e.id DESC LIMIT ?`, ...values, limit + 1), named = new Set(), versions = {};
   const events = rows.slice(0, limit).map(({ data, id, at, operation, outcome, version, changed }) => {
-    const { items = [], outcomeNote, journal, channel = null, actor = null, client = null, purpose = null, reason = null, view = null, errorStatus = null, changeCount = null, itemCount = items.length, contentChanged = false } = JSON.parse(data);
+    const { items = [], outcomeNote, visionCheck, journal, channel = null, actor = null, client = null, purpose = null, reason = null, view = null, errorStatus = null, changeCount = null, itemCount = items.length, contentChanged = false } = JSON.parse(data);
     const shown = contentChanged ? [] : items.filter(Number.isSafeInteger).slice(0, READ_ITEMS);
     for (const item of shown) named.add(item);
     // Many events can share one version, as a burst of saves does.
     if (contentChanged && version !== null) versions[version] ??= changesOf(db, project, version, named);
-    return { id, at, operation, outcome, version, changed: !!changed, contentChanged: !!contentChanged, channel, outcomeNote, journal, actor, client, purpose, reason, view, errorStatus, changeCount, items: shown, itemCount };
+    return { id, at, operation, outcome, version, changed: !!changed, contentChanged: !!contentChanged, channel, outcomeNote, visionCheck, journal, actor, client, purpose, reason, view, errorStatus, changeCount, items: shown, itemCount };
   });
   const targets = Object.fromEntries(Array.from(named, (id) => [id, { state: "gone" }]));
   for (const { id, deleted, file, ...row } of db.all("SELECT id, kind, title, url, file, deleted FROM items WHERE project_id = ? AND id IN (SELECT value FROM json_each(?))", project, JSON.stringify([...named])))

@@ -9,8 +9,8 @@ export function areaHolds(key) {
   switch (key) {
     case "todo": return items.some(({ kind }) => kind === "task") || !!todos?.folders.length;
     case "sources": return items.some(({ kind, file }) => kind === "source" && !file);
-    case "documents": return items.some(({ kind, file }) => kind === "document" || (file && kind !== "topic" && kind !== "task"));
-    case "temporary": return !!S.temporary?.items.length;
+    case "documents": return items.some(({ kind, file }) => kind === "document" || !!file);
+    case "temporary": return !!(S.temporary?.items.length || S.temporary?.workspaces?.length);
     case "suggestions": return !!review?.suggestions?.some(({ status }) => status === "open" || status === "later");
     default: return false;
   }

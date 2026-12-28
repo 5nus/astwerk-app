@@ -1,6 +1,6 @@
 // The journal of a project: its cloth-bound cover, the archive that leads by
 // year, month and day to a page in any of its versions, and writing one.
-import { $, $$, ACTIONS, FOLDER, S, api, download, draw, fileSign, fill, formatDate, formatDateTime, go, guard, html, icon, markdown, msg, openDialog, publicView, scoped, stored, t, tn, toast, waiting } from "../core.js";
+import { $, $$, ACTIONS, FOLDER, S, api, download, draw, fileSign, fill, formatDate, formatDateTime, go, guard, html, icon, item, markdown, msg, openDialog, publicView, scoped, spelledOut, stored, t, tn, toast, waiting } from "../core.js";
 import { column, folderRow, rowFor } from "../core/columns.js";
 import { bindDevelopment, developmentPanel, evidence } from "./development.js";
 import { actorName, query } from "./journal-model.js";
@@ -50,7 +50,7 @@ function paper(row, page) {
   return html`<div class="diary-heading"><span>${titleOf(row)}${!!page.protected && isDaily(row) && ` · ${t("protected")}`}</span>
       <select aria-label="${t("Version")}">${Array.from({ length: newest }, (_, k) => newest - k).map((version) => html`<option value="${version}" ${version === (at.version ?? newest) && "selected"}>${t("Version {version}", { version })}</option>`)}</select>
       ${page.revision < row.revision ? t("Archive") : html`<button class="link" data-diary-edit>${t("Edit")}</button>`} <button title="${save}" aria-label="${save}" data-diary-download>${icon("download", 16)}</button></div>
-    <h2>${dayName(row.day)}</h2><article class="md" data-key="${row.day}/${row.entry}/${page.revision}">${markdown(page.markdown)}</article>${page.legacy && html`<p class="cc-quiet">${t("Based on older log data. Conversation context and motives are only partly preserved.")}</p>`}
+    <h2>${dayName(row.day)}</h2><article class="md" data-key="${row.day}/${row.entry}/${page.revision}">${markdown(page.markdown, { lookup: item })}</article>${page.legacy && html`<p class="cc-quiet">${t("Based on older log data. Conversation context and motives are only partly preserved.")}</p>`}
     <footer>${actorName(page.actor) || t("Unknown")} · ${formatDateTime(page.at)}${page.sources.length > 0 && ` · ${t("Events in this version {events}", { events: page.sources.join(", ") })}`}</footer>`;
 }
 function show() {
@@ -95,7 +95,7 @@ function clicked({ target, detail }) {
   else if (folderId) lead(level + Number(detail > 0 && $(".diary-levels").offsetWidth > 0), row.day.startsWith(folderId) ? row : rows.find(({ day }) => day.startsWith(folderId)));
   else if (entry) lead(level, { day: row.day, entry });
   else if (page && diaryEdit !== undefined) compose({ page });
-  else if (page && diaryDownload !== undefined) download(`${page.day}-${page.entry}.md`, page.markdown, "text/markdown");
+  else if (page && diaryDownload !== undefined) download(`${page.day}-${page.entry}.md`, spelledOut({ id: null, body: page.markdown }), "text/markdown");
 }
 function keyed(e) {
   const here = e.target.closest(".lib-column"), columns = $$("#diary .lib-column"), level = columns.indexOf(here), rows = here ? $$("button", here) : [];

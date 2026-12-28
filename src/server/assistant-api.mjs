@@ -35,6 +35,8 @@ export function assistantRoutes(on, db, { assistant } = {}) {
   take("POST", "/assistant/requests/([a-f0-9-]{36})", ANSWER, (body, id) => own.answer(id, body));
   on("GET", "/assistant/:id", ({ params: [id] }) => view(db, id));
   on("GET", "/assistant/:id/filing", ({ params: [id] }) => own.filing.status(id));
+  take("POST", "/assistant/:id/description", object({ ...BASE, item: idOf, item_revision: idOf, confirmed: flag }),
+    async (body, id) => ({ suggestion: await own.describe(id, body) }));
   take("PUT", "/assistant/:id/filing", GRANT, (body, id) => own.filing.permission(id, body));
   take("POST", "/assistant/:id/filing/retry", object(BASE), (body, id) => own.filing.retry(id, body));
   take("POST", "/assistant/:id/filing/preview", PREVIEW, (body, id) => own.filing.preview(id, body));

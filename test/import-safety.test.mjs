@@ -140,8 +140,8 @@ test("P05/X04: a refused or interrupted ZIP leaves no readable temporary file", 
 test("R02: every MCP file import identifies the app, even when the file is named Du", async t => {
   const { db, id } = setup(t), actor = "Audit (MCP)";
   const files = [
-    { name: "Du", mime_type: "text/plain", text: "# Notiz\n\nInhalt" },
-    { name: "Astwerk", mime_type: "application/pdf", text: "%PDF-1.4\n%%EOF" },
+    { name: "Du", description: "Kurze Notiz für den Herkunftstest.", mime_type: "text/plain", text: "# Notiz\n\nInhalt" },
+    { name: "Astwerk", description: "Leere PDF-Hülle für den Herkunftstest.", mime_type: "application/pdf", text: "%PDF-1.4\n%%EOF" },
     { name: "A.bib", text: "@book{X,title={BibTeX}}" },
     { name: "B.json", text: JSON.stringify([{ type: "book", title: "CSL" }]) },
   ];

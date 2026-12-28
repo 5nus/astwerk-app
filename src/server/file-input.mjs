@@ -18,7 +18,7 @@ const KEPT = 60 * 60 * 1000;
 export function decodeBase64(value, limit) {
   const text = value.replace(/^data:[\w.+-]+\/[\w.+-]+;base64,/, "").replace(/\s+/g, ""), bytes = Buffer.from(text, "base64"), bare = (each) => each.replace(/=+$/, "");
   if (!/^[A-Za-z0-9+/]*={0,2}$/.test(text) || bare(bytes.toString("base64")) !== bare(text)) throw new UserError("base64 ist kein gültiges Base64.");
-  if (bytes.length > limit) throw new UserError(`Die Datei ist größer als ${(limit / 1e6).toFixed(1)} MB. In Claude Code den Pfad angeben, in ChatGPT save_chat_files verwenden.`, 413);
+  if (bytes.length > limit) throw new UserError(`Die Datei ist größer als ${(limit / 1e6).toFixed(1)} MB. Lokal den Pfad angeben (path), sonst mit stage_upload in Abschnitten übertragen.`, 413);
   return bytes;
 }
 

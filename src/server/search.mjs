@@ -14,8 +14,8 @@ import { KINDS, STATUS } from "../shared/vocabulary.mjs";
 const KEPT = alpha() ? 1 : 8;
 const caches = new WeakMap();
 // Not every column raises the revision of an entry, so the small ones are compared themselves.
-const MARK = "id, item_revision, certainty, successor_id, bibliography, metadata";
-const markOf = (row) => [row.item_revision, row.certainty, row.successor_id, row.bibliography, row.metadata].join("\0");
+const MARK = "id, item_revision, bibliography, metadata";
+const markOf = (row) => [row.item_revision, row.bibliography, row.metadata].join("\0");
 
 /** { items, tree } of a project. The entries are shared: nobody may change them. */
 export function entriesOf(db, project) {
@@ -33,7 +33,7 @@ export function entriesOf(db, project) {
     }
     for (const row of db.all("SELECT * FROM items WHERE id IN (SELECT value FROM json_each(?))", JSON.stringify(wanted))) entries.get(row.id).item = toItem(row);
   }
-  const items = Array.from(entries.values(), ({ item }) => item), found = { rev, key, entries, items, tree: searchTree(items) };
+  const items = Array.from(entries.values(), ({ item }) => item), found = { rev, key, entries, items, tree: searchTree(items, linksOf(db, project)) };
   // What a running change has not committed yet stays its own.
   if (!db.change) {
     cache.delete(project);

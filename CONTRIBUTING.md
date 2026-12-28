@@ -18,6 +18,7 @@ You need Node.js 22.23 or later. Run `npm ci` once.
 
 | What | Command |
 |---|---|
+| Both test suites after installing Chromium | `npm run check` |
 | Everything except the interface | `npm test` |
 | The interface | `npm run test:ui`, once before that `npx playwright-core install chromium` |
 | A single file | `node --test test/board.test.mjs` |

@@ -4,6 +4,7 @@
 // and allowed reading.
 import { randomUUID } from "node:crypto";
 import { changedFiles, readAttachment, snapshot } from "./assistant-excerpt.mjs";
+import { suggestDescription } from "./assistant-description.mjs";
 import { inboxAssistant } from "./assistant-inbox.mjs";
 import { STANDARD, programs } from "./assistant-programs.mjs";
 import { NEEDS_KEY, keyTools, keyring, service } from "./assistant-services.mjs";
@@ -11,6 +12,8 @@ import { probe, think, worthwhile } from "./assistant-talk.mjs";
 import { now } from "./database.mjs";
 import { UserError, missing } from "./errors.mjs";
 import { addItem } from "./items.mjs";
+import { currentVision } from "./guidance.mjs";
+import { rulesOf } from "./work-rules.mjs";
 import { limiter } from "./limiter.mjs";
 import { project as projectOf, projects } from "./projects.mjs";
 import { prefix } from "./values.mjs";
@@ -90,7 +93,7 @@ export const restoreNote = (db, id, note) => db.write(() => {
 // ── A look at a project ─────────────────────────────────────
 
 function limit(db, id) {
-  const { today } = db.get("SELECT count(*) AS today FROM history_events WHERE project_id = ? AND at >= ? AND operation IN ('assistant_annotation', 'assistant_analysis', 'assistant_filing')", id, now().slice(0, 10));
+  const { today } = db.get("SELECT count(*) AS today FROM history_events WHERE project_id = ? AND at >= ? AND operation IN ('assistant_annotation', 'assistant_analysis', 'assistant_filing', 'assistant_description')", id, now().slice(0, 10));
   if (today >= DAILY) return `Tagesgrenze erreicht: Dieses Projekt wurde heute schon ${DAILY}-mal analysiert.`;
 }
 /** Reserves the project, also for other processes, and says what to look at; null if there is nothing to do. */
@@ -105,7 +108,8 @@ function claim(db, id) {
   return { ...configuration(db), id, rev, lease, state: found, before, notes: notesOf(db, id) };
 }
 /** Whether a run may go on; the person can change their mind at any time. */
-const holds = (db, { id, lease, generation }) => configuration(db).generation === generation && granted(db, id)?.lease === lease;
+const holds = (db, { id, lease, generation, state }) => configuration(db).generation === generation && granted(db, id)?.lease === lease
+  && (!state || (rulesOf(db, id).version === state.checkpoint.rules && currentVision(db, id).vision_key === state.vision_key));
 /** Keeps what a run brought and ends it. Only after a success the next one starts from the state this one saw. */
 function finish(db, job, note, failure) {
   const { id, rev, mode, lease, state: { checkpoint } } = job, model = job.provider === "ollama" ? job.model : `${job.provider}/${job.model}`;
@@ -117,7 +121,8 @@ function finish(db, job, note, failure) {
       hideBeyond(db, id, SHOWN);
       mark(db, id, "checkpoint = ?, last_success = ?, revision = ?, error = NULL", JSON.stringify(checkpoint), now(), rev);
     }
-    recordEvents(db, new Map(), { actor: "Projektassistent", model, channel: "assistant", operation: newId ? "assistant_annotation" : "assistant_analysis", keys: new Map(), targets: new Map([[id, []]]) }, failure);
+    recordEvents(db, new Map(), { actor: "Projektassistent", model, channel: "assistant", operation: newId ? "assistant_annotation" : "assistant_analysis",
+      visionChecks: note?.visionCheck && new Map([[id, note.visionCheck]]), keys: new Map(), targets: new Map([[id, []]]) }, failure);
   }
   release(db, lease);
   return newId;
@@ -143,7 +148,7 @@ export function projectAssistant(db, { home, closing, request, tools = home ? nu
       const ask = (messages) => check() && source.ask(model, messages, signal), read = (item) => check() && readAttachment(db, item);
       for (const item of changedFiles(state, before).slice(0, 2)) await read(item);
       const draft = await think(job, ask, read);
-      if (draft && (await worthwhile(job, draft, ask))) note = draft;
+      if (draft) note = await worthwhile(job, draft, ask);
     } catch (error) { failure = error; }
     if (closing.aborted) refuse("Astwerk wird beendet.", 503);
     const newId = db.write(() => finish(db, job, note, failure));
@@ -163,7 +168,7 @@ export function projectAssistant(db, { home, closing, request, tools = home ? nu
 
   // Share the analysis lease, cancellation, limits and provider. Preparing
   // an unreadable file or sorting an existing topic never calls a model.
-  async function filingRun(id, current, work) {
+  async function filingRun(id, current, work, operation = "assistant_filing", targets = []) {
     while (active) await active.ended;
     if (closing.aborted) refuse("Astwerk wird beendet.", 503);
     const lease = randomUUID(), stop = new AbortController();
@@ -187,7 +192,7 @@ export function projectAssistant(db, { home, closing, request, tools = home ? nu
           const reached = limit(db, id);
           if (reached) throw new UserError(reached, 429, "TEMPORARY_FAILURE", { resume: Date.parse(now().slice(0, 10)) + 86_400_000 });
           recordEvents(db, new Map(), { actor: "Projektassistent", model: provider === "ollama" ? model : `${provider}/${model}`,
-            channel: "assistant", operation: "assistant_filing", keys: new Map(), targets: new Map([[id, []]]) });
+            channel: "assistant", operation, keys: new Map(), targets: new Map([[id, targets]]) });
         });
         source = open(provider, await keyOf(provider));
         check();
@@ -196,7 +201,7 @@ export function projectAssistant(db, { home, closing, request, tools = home ? nu
       check();
       return source.ask(model, messages, signal);
     };
-    const run = Promise.resolve().then(() => work(ask)).then(check).finally(() => {
+    const run = Promise.resolve().then(() => work(ask)).then(result => { check(); return result; }).finally(() => {
       active = null;
       if (!closing.aborted) release(db, lease);
     });
@@ -272,6 +277,7 @@ export function projectAssistant(db, { home, closing, request, tools = home ? nu
   // Tests, keys and answers change what counts as tested, so only one of them runs at a time.
   const alone = limiter(1, 0, "Analyse läuft bereits. Bitte später erneut versuchen.", { status: 429 });
   return {
+    describe: (id, request) => suggestDescription(db, id, request, { configuration, granted, run: filingRun }),
     filing, status, models, analyze, pending, save(settings) { db.write(() => change(settings)); return status(); },
     changeKey: (input) => alone(() => changeKey(input)), answer: (id, input) => (input.allow ? alone(() => answer(id, input)) : answer(id, input)), // a no also ends the test of a yes
     test: (choice) => alone(async () => { const tested = await check(choice); store(db, "tested", tested, 0); return { testedAt: tested.at }; }),

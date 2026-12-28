@@ -299,10 +299,10 @@ test("text, files and a new entry come in through their dialogs", async (t) => {
   assert.equal(await page.locator("#cap-text").inputValue(), "From the clipboard");
   await page.keyboard.press("Escape");
   await page.keyboard.press("n");
-  await page.locator("#nw-title").fill("Which bed gets the tomatoes?");
-  await dialog.locator(".k-question").click();
+  await page.locator("#nw-title").fill("Decide which bed gets the tomatoes");
+  await dialog.locator(".k-task").click();
   await page.locator("#nw-title").press("Enter");
-  await until(async () => (await items()).some(({ kind, title }) => kind === "question" && title === "Which bed gets the tomatoes?"));
+  await until(async () => (await items()).some(({ kind, title }) => kind === "task" && title === "Decide which bed gets the tomatoes"));
 });
 
 for (const [action, field, method, path] of [
@@ -325,8 +325,8 @@ for (const [action, field, method, path] of [
   }
   const value = action === "capture" ? "# " + name + "\n\nRaised beds" : name;
   await input.fill(value);
-  if (action === "new-project") await dialog.locator("#np-structure").selectOption("basic");
-  if (action === "document") await dialog.locator("#nw-template").selectOption("research");
+  if (action === "new-project") await dialog.locator("#np-structure").selectOption(String(project));
+  if (action === "document") assert.equal(await dialog.locator("#nw-template, .kind-opt svg").count(), 0);
   if (action === "capture") {
     await dialog.locator("#cap-origin").fill("Garden club");
     await dialog.locator("#cap-target").selectOption("root");
@@ -490,7 +490,7 @@ test("keys lead to the views, the search and out of it again", async (t) => {
   }
   await page.keyboard.press("Control+k");
   await page.locator("#search:focus").waitFor();
-  await page.keyboard.type("research");
+  await page.keyboard.type("vegetables");
   await page.locator(".sp-opt").first().waitFor();
   await page.keyboard.press("Escape");
   await page.locator("#search-pop").waitFor({ state: "hidden" });

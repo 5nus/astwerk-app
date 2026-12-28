@@ -38,12 +38,12 @@ async function input() {
   for await (const part of process.stdin.setEncoding("utf8")) text += part;
   return text;
 }
-/** What the model says. The test of a connection asks for a number; the second look at a note only asks for yes or no. */
+/** The test of a connection asks for a number. The second look may include a vision comparison. */
 function wordsFor(text, args, state, answer) {
   const code = /Prüfcode: (\d+)/.exec(text)?.[1] ?? /\{\\"code\\":(\d+)\}/.exec(text)?.[1];
   if (code) return { code: state.probe ? Number(code) : 1 };
   if (text.includes("Fordere den Prüfcode")) return { read: 1 };
-  return answer ? answer.say : { publish: state.publish };
+  return answer ? answer.say : state.review ?? { publish: state.publish };
 }
 
 async function main(name, home, args) {

@@ -7,7 +7,6 @@ import { mapMentions, mentionOf } from "../../shared/references.mjs";
 import { RELATIONS } from "../../shared/vocabulary.mjs";
 
 const low = (text) => text.toLocaleLowerCase("de");
-export const certaintyLabel = (certainty) => ({ confirmed: t("confirmed"), uncertain: t("uncertain"), outdated: t("outdated") })[certainty];
 /** The entries of other projects that refer to this one. */
 const elsewhere = async (id) => (await api("GET", `/api/items/${id}/elsewhere`)).entries;
 /** What is known of an entry of any project: from here, or from the server. */
@@ -220,9 +219,9 @@ function preview({ target, relatedTarget }) {
   const button = target.closest?.("[data-act=follow]"), entry = button && !button.contains(relatedTarget) && anywhere(Number(button.dataset.id));
   if (!entry || entry.pending || entry.gone) return;
   dismiss();
-  const { id, title, body, fileName, url, certainty, projectName } = entry, path = projectName ? [projectName, ...entry.path] : trail(entry.parent).map((topic) => topic.title);
+  const { id, title, body, fileName, url, projectName } = entry, path = projectName ? [projectName, ...entry.path] : trail(entry.parent).map((topic) => topic.title);
   tip = Object.assign(document.createElement("aside"), { className: "ref-preview", role: "tooltip" });
-  fill(tip, html`<small>${[`#${id}`, path.join(" › "), certaintyLabel(certainty)].filter(Boolean).join(" · ")}</small><strong>${title}</strong>${(body || fileName || url || "").slice(0, 240)}`);
+  fill(tip, html`<small>${[`#${id}`, path.join(" › ")].filter(Boolean).join(" · ")}</small><strong>${title}</strong>${(body || fileName || url || "").slice(0, 240)}`);
   document.body.append(tip);
   const { left, top, bottom } = button.getBoundingClientRect(), { offsetWidth: width, offsetHeight: height } = tip;
   tip.style.left = `${Math.max(8, Math.min(left, innerWidth - width - 8))}px`;

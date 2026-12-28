@@ -5,6 +5,7 @@
 // no entry has all words, those with the telling ones are offered as partial.
 import { STOPWORDS, analyze, fold, maxEdits, newPass, skeleton, stems, withinEdits, wordsOf } from "./lexical.mjs";
 import { synonymsOf } from "./synonyms.mjs";
+import { entriesAt, taskTopics } from "./task-topics.mjs";
 import { linkLabels } from "./markdown-fences.mjs";
 
 // How well one word of the query matches one text.
@@ -262,8 +263,8 @@ function passage(body, query, mark, marks, size) {
 
 // ── The search ──────────────────────────────────────────────
 
-/** Keep the edges once. Storing all ancestors of every entry costs quadratic space on a chain. */
-export function searchTree(items) {
+/** Keep the edges once. Storing all ancestors of every entry costs quadratic space on a chain. With `links` a branch also covers the tasks assigned to it. */
+export function searchTree(items, links = []) {
   const byId = new Map(items.map((entry) => [entry.id, entry])), below = Map.groupBy(items, (entry) => entry.parent ?? null), order = new Map();
   const stack = [null];
   while (stack.length) {
@@ -272,7 +273,7 @@ export function searchTree(items) {
     if (parent !== null) order.set(parent, order.size);
     for (const { id } of (below.get(parent) ?? []).sort((a, b) => b.id - a.id)) stack.push(id);
   }
-  return { byId, below, order, entries: items, first: null };
+  return { byId, below, order, topics: taskTopics(items, links), entries: items, first: null };
 }
 function ancestors(tree, entry) {
   const path = [];
@@ -284,13 +285,8 @@ function ancestors(tree, entry) {
 }
 const allows = (tree, { within = [], exclude = [], kinds = [], excludeKinds = [], statuses = [] }) => {
   for (const id of [...within, ...exclude]) if (!tree.byId.has(Number(id))) throw new Error(`Bereich #${id} nicht gefunden`);
-  const branches = roots => {
-    const ids = new Set(roots.map(Number));
-    // Set iteration visits newly added children, once even for overlapping roots.
-    for (const id of ids) for (const child of tree.below.get(id) ?? []) ids.add(child.id);
-    return ids;
-  };
-  const inside = branches(within), outside = branches(exclude);
+  // One topic is enough to find a task in a branch. What stands below an excluded topic is left out; what is only assigned to it stays if it belongs anywhere else.
+  const at = (roots, belongs) => entriesAt(roots.map(Number), tree.topics, tree.below, belongs), inside = at(within), outside = at(exclude, (topics, ids) => topics.every((topic) => ids.has(topic)));
   return entry => (!kinds.length || kinds.includes(entry.kind)) && !excludeKinds.includes(entry.kind) && (!statuses.length || statuses.includes(entry.status))
     && (!inside.size || inside.has(entry.id)) && !outside.has(entry.id);
 };

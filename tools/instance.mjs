@@ -15,6 +15,13 @@ const freePort = () => new Promise((resolve, reject) => {
 });
 
 /** `data`: an existing folder to serve; it is kept when the instance stops. */
+/** A project with a main topic for each title → its ID. Astwerk gives a new project none: which ones it has, only its subject can say. */
+export async function projectWith({ call }, name, titles) {
+  const { body: { id } } = await call("POST", "/api/projects", { name });
+  for (const title of titles) await call("POST", `/api/projects/${id}/items`, { kind: "topic", title, parent: null });
+  return id;
+}
+
 export async function startInstance(root, { data, retries = 2, relay = "" } = {}) {
   const port = await freePort();
   const dir = data ?? fs.mkdtempSync(path.join(os.tmpdir(), "astwerk-instance-"));

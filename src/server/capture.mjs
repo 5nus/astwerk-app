@@ -5,8 +5,10 @@ import { parseBibtex } from "./bibtex.mjs";
 import { storeBytes } from "./blobs.mjs";
 import { splitAnswer, splitCapture, suggestParent } from "./classify.mjs";
 import { now } from "./database.mjs";
+import { describedFields } from "./descriptions.mjs";
 import { UserError } from "./errors.mjs";
 import { identify, isMarkdown } from "./file-types.mjs";
+import { keepNotes } from "./former-kinds.mjs";
 import { decodeBase64 } from "./file-input.mjs";
 import { PERSON, addItem, item as itemOf, topics } from "./items.mjs";
 import { checkJsonValues } from "./json.mjs";
@@ -51,10 +53,15 @@ function insert(db, project, entries, by, origin) {
 }
 
 /** Turns pasted text into entries; `dry` only returns the plan. */
-export function capture(db, id, input, { parent = "auto", origin = "Eingefügt", dry = false, actor = PERSON, review = false } = {}) {
+export function capture(db, id, input, { parent = "auto", origin = "Eingefügt", description, dry = false, actor = PERSON, review = false } = {}) {
   const entries = splitCapture(text(input, "Text"));
   if (!entries.length) throw new UserError("Kein Text zum Übernehmen");
   checkEntries(sizeOf(entries));
+  if (description !== undefined) {
+    const documents = entries.filter(entry => entry.kind === "document");
+    if (documents.length !== 1) throw new UserError("Für eine Zusammenfassung genau ein Dokument übernehmen. Mehrere Dokumente einzeln mit add_items anlegen.");
+    documents[0].metadata = describedFields(documents[0], description);
+  }
   const { id: project } = projectOf(db, id), under = parent === "auto" || parent === null ? null : itemOf(db, parent);
   if (under && under.project !== project) throw new UserError("Übergeordneter Eintrag gehört zu einem anderen Projekt");
   const candidates = parent === "auto" ? topics(db, project) : [];
@@ -71,13 +78,13 @@ export function capture(db, id, input, { parent = "auto", origin = "Eingefügt",
 }
 
 /** A first project from one answer of a chat: its sections are the branches of the map. */
-export function projectFromAnswer(db, input, { name = "", origin = "Eingefügt", lang, actor = PERSON } = {}) {
+export function projectFromAnswer(db, input, { name = "", origin = "Eingefügt", actor = PERSON } = {}) {
   const answer = splitAnswer(text(input, "Text")), branches = answer.branches.map(({ title, entries }) => ({ kind: "topic", title, children: entries }));
   const all = [...branches, ...answer.intro].map((entry) => ({ ...entry, parent: null })), count = sizeOf(all);
   if (!count) throw new UserError("Kein Text zum Übernehmen");
   checkEntries(count);
   return db.write(() => {
-    const { id } = createProject(db, text(name, "Name", 200).trim() || answer.name, { lang, actor });
+    const { id } = createProject(db, text(name, "Name", 200).trim() || answer.name, { actor });
     insert(db, id, all, { actor, log: false }, origin);
     db.touch(id, actor, `${amount(count)} aus „${origin}“ übernommen`);
     return { ...projectOf(db, id), entries: count };
@@ -98,7 +105,7 @@ export function importCsl(db, project, records, { parent = "auto", origin = "Lit
  * entry or, with `replace`, the attachment of an existing one. A replaced file
  * stays in the history.
  */
-export function saveFile(db, id, { name, mime, bytes, title = "", parent = "auto", origin, replace }, { limit, actor = PERSON, review = false, upload = true }) {
+export function saveFile(db, id, { name, mime, bytes, title = "", description, parent = "auto", origin, replace }, { limit, actor = PERSON, review = false, upload = true }) {
   checkFile(bytes.length);
   if (bytes.length > limit) throw new UserError(`Die Datei ist größer als ${Math.floor(limit / MiB)} MiB.`, 413);
   const type = identify(bytes, { name, mime }), heading = type.mime === "text/markdown" ? headingOf(new TextDecoder().decode(bytes.subarray(0, 64 * 1024))) : null;
@@ -106,18 +113,22 @@ export function saveFile(db, id, { name, mime, bytes, title = "", parent = "auto
   return db.write(() => {
     const { id: project } = projectOf(db, id), sha = storeBytes(db, bytes);
     if (replace === undefined || replace === null) return addItem(db, project, { title: title || (heading && prefix(heading, 500)) || type.name.replace(/\.\w+$/, ""), kind: type.category === "image" ? "source" : "document",
-      parent, origin: origin ?? actor, file: sha, fileName: type.name, mime: type.mime }, { actor, review, upload });
+      parent, description, origin: origin ?? actor, file: sha, fileName: type.name, mime: type.mime }, { actor, review, upload });
     const old = itemOf(db, replace);
     if (old.project !== project) throw new UserError("Der zu ersetzende Eintrag gehört zu einem anderen Projekt.");
     if (!old.file) throw new UserError(`Eintrag #${old.id} hat keinen Dateianhang, der ersetzt werden kann.`);
-    db.run("UPDATE items SET file = ?, file_name = ?, mime = ?, title = ?, review = ?, updated_at = ? WHERE id = ?", sha, type.name, type.mime, title || old.title, Number(review || old.review), now(), old.id);
+    const next = { ...old, title: title || old.title, fileName: type.name, mime: type.mime };
+    // A replacement may have a completely different subject. A previous
+    // caption is no evidence about it. Preserve all notes and other fields.
+    const metadata = describedFields(next, review && sha !== old.file ? description ?? "" : description);
+    db.run("UPDATE items SET file = ?, file_name = ?, mime = ?, title = ?, metadata = ?, review = ?, updated_at = ? WHERE id = ?", sha, type.name, type.mime, next.title, metadata ? JSON.stringify(metadata) : null, Number(review || old.review), now(), old.id);
     db.touch(project, actor, `Anhang von „${old.title}“ ersetzt: ${old.fileName ?? "–"} (${old.file.slice(0, 12)}) → ${type.name} (${sha.slice(0, 12)})`, old.id, { upload });
     return itemOf(db, old.id);
   });
 }
 
 /** An upload at the board. Text becomes an editable document, a literature list its sources, everything else a file. */
-export function attach(db, project, { name, mime = "application/octet-stream", bytes, parent = "auto" }, { hosted = false, ...by } = {}) {
+export function attach(db, project, { name, mime = "application/octet-stream", bytes, description, parent = "auto" }, { hosted = false, ...by } = {}) {
   checkFile(bytes.length);
   name = path.basename(text(name || "Datei", "Dateiname", 300));
   // Only the app that supplied a file may be named as its author.
@@ -137,7 +148,12 @@ export function attach(db, project, { name, mime = "application/octet-stream", b
   }
   if (isMarkdown(name, mime)) {
     if (alpha() && identify(bytes, { name, mime }).category !== "text") throw new UserError("Für einen Texteintrag wird eine UTF-8-Textdatei benötigt.", 415);
-    return [addItem(db, project, { ...noteFields(content(), name), parent, origin: sourceOf(name) }, { ...by, upload: true })];
+    const { notes, ...fields } = noteFields(content(), name);
+    return db.write(() => {
+      const entry = addItem(db, project, { ...fields, parent, description, origin: sourceOf(name) }, { ...by, upload: true });
+      keepNotes(db, entry.project, notes, () => entry.id);
+      return [entry];
+    });
   }
-  return [saveFile(db, project, { name, mime, bytes, parent, origin: sourceOf(name) }, { limit: FILE_LIMIT_BOARD, ...by })];
+  return [saveFile(db, project, { name, mime, bytes, parent, description, origin: sourceOf(name) }, { limit: FILE_LIMIT_BOARD, ...by })];
 }

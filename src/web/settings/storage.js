@@ -69,7 +69,7 @@ async function purge({ id, name, rev, files, items }) {
   const question = openDialog(html`<h2>${t("Delete permanently?")}</h2><p>${files
     ? rich("“{name}” will be <b>permanently</b> deleted with {entries} and {files}. This cannot be undone. Enter the project name to confirm:", summary)
     : rich("“{name}” will be <b>permanently</b> deleted with {entries}. This cannot be undone. Enter the project name to confirm:", summary)}</p>
-    ${templates.length > 0 && html`<p class="hint">${t("These templates keep texts from this project: {names}. Delete them under Settings if those texts should go too.", { names: templates.map(p => p.name).join(", ") })}</p>`}
+    ${templates.length > 0 && html`<p class="hint">${t("Saved copies from older versions still contain text from this project ({names}). You can delete them in Settings.", { names: templates.map(p => p.name).join(", ") })}</p>`}
     <input required id="dp-name" autocomplete="off" aria-label="${t("Project name for confirmation")}">
     <div class="actions"><button class="btn" formnovalidate value="cancel">${t("Cancel")}</button>
     <button class="btn danger-solid" value="go" id="dp-go" disabled>${t("Delete permanently")}</button></div>`, false, async () => {

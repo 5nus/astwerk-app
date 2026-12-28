@@ -6,13 +6,16 @@
   .row-btns .btn { max-width: 100%; white-space: normal; height: auto; min-height: 36px; padding-block: 6px; }
   .app-next, .set-note { overflow-wrap: anywhere; }
 }
-.chat-steps {
-  display: grid; gap: 14px; list-style: none; padding: 0; margin: 0; counter-reset: step;
-  li { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 10px; align-items: start; font-size: 14px; line-height: 1.65; }
-  li::before { counter-increment: step; content: counter(step); display: grid; place-items: center; height: 24px; border-radius: 50%; background: var(--hover); color: var(--accent-text); font-weight: 600; }
-  .row-btns { margin-top: 7px; }
+.chat-fallback { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: 10px;
+  .manual { width: 100%; }
+  .manual summary { color: var(--soft); font-size: 14px; padding-block: 4px; }
   .link { text-align: left; white-space: normal; max-width: 100%; overflow-wrap: anywhere; }
+  .row-btns { max-width: 100%; }
   select { min-width: 0; max-width: min(100%, 260px); min-height: 36px; font-size: 14px; }
+}
+.chat-steps { display: grid; gap: 8px; padding-left: 1.4em; margin: 0 0 4px; font-size: 14px; line-height: 1.6;
+  li::marker { color: var(--muted); }
+  .row-btns { margin-top: 7px; }
 }
 .app-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 0 40px;
   [data-section=direct] & { grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); }

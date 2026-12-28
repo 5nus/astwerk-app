@@ -715,8 +715,13 @@ fs.writeFileSync(process.env.CODEX_HOME + "/config.toml", action === "remove" ? 
   await current.keepUp();
   assert.equal(fs.readFileSync(config, "utf8"), mine);
   assert.deepEqual(ids.map(card), [["unlesbar", "codex"], ["unlesbar"]], "ChatGPT works through it all the same");
-  // Codex reads every one of these as an entry for Astwerk, and none of the others.
-  const start = '{ command = "/bin/true" }', spellings = [`[mcp_servers]\nother = ${start}\n\nastwerk = ${start}\n`, '[mcp_servers]\nastwerk.command = "/bin/true"\n', 'mcp_servers.astwerk.command = "/bin/true"\n', `model = "m"\n\nmcp_servers = { other = ${start} , "astwerk" = ${start} }\n`, 'mcp_servers = { other.command = "o", astwerk.command = "/bin/true" }\n', `mcp_servers = {\n  other = ${start},\n  astwerk = ${start},\n}\n`, 'notes = """\n[x] done\n"""\nmcp_servers.astwerk.command = "/bin/true"\n', '["mcp_servers"."astwerk"]\ncommand = "/bin/true"\n'];
+  // Quoting either key leaves the table unchanged. Only the name of the server matters.
+  for (const header of ['["mcp_servers"."astwerk"]', '[mcp_servers."\\u0061stwerk"]']) {
+    fs.writeFileSync(config, written.replace("[mcp_servers.astwerk]", header));
+    assert.deepEqual(ids.map(card), [["anderer-stand", "codex"], ["anderer-stand"]]);
+  }
+  // An entry inside a larger setting cannot safely be replaced as a table.
+  const start = '{ command = "/bin/true" }', spellings = [`[mcp_servers]\nother = ${start}\n\nastwerk = ${start}\n`, '[mcp_servers]\nastwerk.command = "/bin/true"\n', 'mcp_servers.astwerk.command = "/bin/true"\n', `model = "m"\n\nmcp_servers = { other = ${start} , "astwerk" = ${start} }\n`, 'mcp_servers = { other.command = "o", astwerk.command = "/bin/true" }\n', `mcp_servers = {\n  other = ${start},\n  astwerk = ${start},\n}\n`, 'notes = """\n[x] done\n"""\nmcp_servers.astwerk.command = "/bin/true"\n'];
   for (const text of spellings) { fs.writeFileSync(config, text); assert.deepEqual(ids.map(card), [["unlesbar", "codex"], ["unlesbar"]], text); }
   const others = ['[mcp_servers]\nmy-astwerk = { command = "astwerk" }\n[other]\nastwerk = 1\n', 'mcp_servers.other = { command = "astwerk" }\n', `mcp_servers = { other = { command = "o", env = { astwerk = "1" } } }\n`, '[mcp_servers]\nother.command = "o"\nother.env = {\n  astwerk = "1",\n}\n',
     ...["mcp_servers.astwerk.enabled = true", "mcp_servers = { astwerk = { enabled = true } }"].map((line) => `[plugins."astwerk@personal"]\n${line}\n`)];

@@ -230,14 +230,6 @@
   /* A narrow column keeps the ring and drops its figures. */
   @container column (max-width: 305px) { small { gap: 0; font-size: 0; } svg:last-child { display: none; } }
 }
-.td-column .td-row[data-group-parent] { margin-inline-start: min(28%, calc(var(--indent) * clamp(14px, 5cqw, 22px))); }
-.td-group .td-main[data-group] {
-  gap: 7px; font-weight: 570;
-  svg:first-child { fill: none; color: var(--muted); }
-  &[aria-expanded=true] svg:first-child { transform: rotate(90deg); }
-  svg:nth-child(2) { color: var(--folder); fill: color-mix(in srgb, currentColor 22%, transparent); }
-  span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-}
 .td-main i, .td-progress { width: 14px; height: 14px; border-radius: 50%; background: conic-gradient(var(--ring, var(--ok)) var(--pct), var(--line-3) 0); mask: radial-gradient(circle, transparent 42%, black 46%); }
 .td-more { flex: none; display: grid; place-items: center; width: 26px; height: 28px; border-radius: 7px; color: var(--muted);
   &:hover { color: var(--text); background: var(--td-line); }
@@ -336,6 +328,21 @@
     > * { border-radius: 15px; }
     button { height: 27px; padding-inline: 12px; font-weight: 550; &[aria-pressed=true] { color: var(--room); background: var(--raised); box-shadow: var(--rest), var(--edge); } @container todos (max-width: 680px) { display: none; } }
     select { appearance: auto; width: auto; height: 30px; padding: 0 6px; border: 0; font-size: 13px; color: var(--text); background: var(--sheet); @container todos (width > 680px) { display: none; } }
+  }
+}
+.board-todos .td-toolbar:has(.td-scope) {
+  .td-scope { display: flex; align-items: center; gap: 8px; min-width: 0; max-width: 40%; }
+  .td-unfilter { display: flex; gap: 6px; flex: 0 1 auto; max-width: none; min-width: 0; span { overflow: hidden; text-overflow: ellipsis; } }
+  .td-mode { display: flex; gap: 2px; padding: 3px; border-radius: 18px; background: var(--sunken);
+    button { height: 27px; padding-inline: 10px; border-radius: 15px; font-weight: 550; }
+    [aria-pressed=true] { color: var(--room); background: var(--raised); box-shadow: var(--rest), var(--edge); }
+  }
+  .td-filter { margin-left: auto; }
+  @container todos (max-width: 900px) {
+    flex-wrap: wrap; height: auto; gap: 4px; padding-block: 4px;
+    .td-scope { flex: 1; max-width: none; }
+    .td-path, .td-clear { order: 2; flex-basis: 100%; }
+    .td-arrows { display: none; }
   }
 }
 .td-families {

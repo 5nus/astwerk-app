@@ -98,20 +98,22 @@ test("E8: nested notes remain accessible and dashboard and contents render in pa
   assert.match(await page.locator(".ed-path").innerText(), /T12000/);
 });
 
-test("the dashboard finds a deep link and limits the initial task tree to expanded topics", async t => {
+test("the dashboard finds a deep link and only renders the chosen folder path", async t => {
   const { page, open, call } = await astwerk(t);
   const items = Array.from({ length: size }, (_, n) => ({ id: n + 1, parent: n || null, title: "Layer " + (n + 1), kind: "topic", body: "" }));
   items.push({ id: size + 1, parent: size, kind: "task", status: "open", title: "Leaf", body: "https://example.org/deep" });
   const { id } = await call("POST", "/api/import", { format: "astwerk", version: 1, project: { name: "Deep" }, items, links: [],
     todos: { folders: [], assignments: { [size + 1]: [] } } });
   await open("dashboard", id);
-  const groups = page.locator('.td-browser [role="treeitem"]');
-  assert.equal(await groups.count(), 3);
-  assert.equal(await groups.last().getAttribute("aria-level"), "3");
-  assert.equal(await groups.last().getAttribute("aria-expanded"), "false");
-  await groups.last().locator(".td-main").click();
-  assert.equal(await groups.last().getAttribute("aria-level"), "4");
-  assert.equal(await groups.first().locator("small").textContent(), "0/1");
+  const folders = page.locator(".td-browser [data-folder] .td-main");
+  assert.equal(await folders.count(), 1);
+  for (let depth = 1; depth <= 4; depth++) {
+    assert.equal(await folders.last().locator("span").textContent(), "Layer " + depth);
+    assert.equal(await folders.last().getAttribute("aria-expanded"), "false");
+    assert.equal(await folders.last().locator("small").textContent(), "0/1");
+    await folders.last().click();
+    assert.equal(await folders.count(), depth + 1);
+  }
   await page.getByRole("tab", { name: "Links" }).click();
   assert.equal(await page.locator(".outline a").getAttribute("href"), "https://example.org/deep");
 });

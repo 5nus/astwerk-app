@@ -6,12 +6,13 @@
 // The field unfolds into a sheet that hangs where the field is.
 import { $, $$, ACTIONS, S, SETTLE, brought, byline, depthOf, draw, entriesIn, fill, guard, highlight, html, icon, isTopic, item, kindPlural, matter, moves, pinned, place, publicView, recent, sign, splitView, subtree, t, tn, trail } from "../core.js";
 import { rankItems, searchTree } from "../../shared/search.mjs";
+import { KINDS } from "../../shared/vocabulary.mjs";
 import { openItem, showInTree } from "../parts.js";
 import { act } from "./input.js";
 import { matchCommands } from "./commands.js";
 import { searchScope } from "./field.js";
 
-const KINDS = ["topic", "note", "document", "source", "task", "question", "decision", "finding"], BATCH = 9;
+const BATCH = 9;
 let scope = searchScope();
 const unfiltered = () => ({ only: new Set(), without: new Set(), within: scope, exclude: null, titlesOnly: false });
 let query = "", filter = unfiltered();
@@ -134,7 +135,7 @@ function find() {
   if (!item(filter.within)) filter.within = null;
   if (!item(filter.exclude)) filter.exclude = null;
   if (onlyCommands() || !asked()) return { total: 0, results: [] };
-  if (treeOf !== S.data) { treeOf = S.data; tree = searchTree(S.data.items); }
+  if (treeOf !== S.data) { treeOf = S.data; tree = searchTree(S.data.items, S.data.links); }
   const { only, without, within, exclude, titlesOnly } = filter;
   return rankItems(S.data.items, { query, kinds: [...only], excludeKinds: [...without], titlesOnly, within: within === null ? [] : [within], exclude: exclude === null ? [] : [exclude], limit: 60 }, tree);
 }

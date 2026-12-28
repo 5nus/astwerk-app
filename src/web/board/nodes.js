@@ -100,15 +100,16 @@ export function pages({ id, pager: { page, pages: count } }) {
 /** What a topic says about its inside. What nobody has looked at yet comes first; where the line is full, whole counts give way behind it, never a part of a word. */
 function meta({ id, nucleus: core, children, count, pending }, caption, warm) {
   const counts = caption ? [caption] : [children.length > 0 && tn(children.length, "{n} branch", "{n} branches"), count > 0 && entryLine(count)].filter(Boolean);
-  if (warm) return html`<span class="waiting">${pending ? t("{n} unreviewed", { n: pending }) : t("Unreviewed change")}</span>${counts.reverse().map((each) => html`<span>${each}</span>`)}`;
+  if (warm) return html`<span class="waiting">${t("{n} unreviewed", { n: pending + Number(!!item(id).review) })}</span>${counts.reverse().map((each) => html`<span>${each}</span>`)}`;
   return html`${core && item(id)?.review && html`<span class="unseen" role="img" aria-label="${t("Unreviewed change")}"></span>`}${counts.length > 0 && html`<span>${counts.join(" · ")}</span>`}`;
 }
 
-function card(p, { full, portrait }, delay) {
+function card(p, { full, mobilePages }, delay) {
   const { id, nucleus: core, header, pager } = p, entry = item(id), title = entry?.title ?? S.data.project.name, west = p.side < 0, warm = lit(p);
   // The chapters of a published guide bring a line of their own.
   const caption = !core && S.data.guide?.chapters.find(([key]) => key === id)?.[1], said = meta(p, caption, warm);
   const inner = [...p.children.map((child) => child.id), ...p.entries], total = inner.length, set = setTitle(title, core, full, String(said) !== "");
+  const work = !core && p.open > 0 && tn(p.open, "Show {n} open task in “{title}”", "Show {n} open tasks in “{title}”", { title });
   const menu = [entry && tool("quick-note", t("Write a note in {title}", { title }), "note", html`data-parent="${id}"`),
     tool("add-menu", t("Add in “{title}” · drag for a new branch", { title }), "plus", html`data-parent="${id}" aria-haspopup="menu"`),
     tool(entry ? "topic-menu" : "project-menu", t("Menu for {title}", { title }), "more", html`data-id="${id}"`)];
@@ -119,10 +120,11 @@ function card(p, { full, portrait }, delay) {
     : html`${family(warm)}<span class="synapse${warm && " wick"}" aria-hidden="true"><span class="ripple"></span>${warm && flame}</span>`}
       <div class="paper-content" style="${set.frame}">${core && SEED}<button type="button" class="board-key" ${!core && !publicView && html`draggable="true"`} data-act="${entry ? "node" : "focus-root"}" data-id="${id}" title="${title}${!core && total > 0 && ` · ${t("Go inside")}`}"><span class="mn-title" style="${set.line}">${title}</span></button>
         <span class="mn-meta">${said}</span>${!core && total > 0 && !caption && html`<span class="mn-inside" aria-hidden="true"><span>${contents(inner)}</span></span>`}</div>
+      ${work && html`<button type="button" class="mn-tasks" data-act="branch-tasks" data-id="${id}" title="${work}" aria-label="${work}">${icon("task", 15)}${p.open}</button>`}
       ${!publicView && html`<div class="node-tools">${menu}</div>`}
     </div>
     ${!core && total > 0 && html`<button class="fold${west && " west"}" type="button" data-act="fold" data-id="${id}" title="${t("Expand")}" aria-label="${t("Expand {title}", { title })}" aria-expanded="false">${buds(total)}${total}</button>`}
-    ${pager && !portrait && html`<div class="topic-pages">${pages(p)}</div>`}
+    ${pager && !mobilePages && html`<div class="topic-pages">${pages(p)}</div>`}
   </section>`;
 }
 

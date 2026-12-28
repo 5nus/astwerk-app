@@ -6,12 +6,14 @@ import path from "node:path";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { listenRelay } from "../src/relay/server.mjs";
+import { saveFile } from "../src/server/capture.mjs";
 import { openWorkspace } from "../src/server/workspace.mjs";
 import { zipEntries, zipRead } from "../src/server/zip.mjs";
 import { plugin } from "../tools/chatgpt-plugin.mjs";
 import { startInstance } from "../tools/instance.mjs";
 import { pdf } from "./files.mjs";
 import { chat, oauth, post, register } from "./relay-client.mjs";
+import { textsOf } from "./answers.mjs";
 
 const testDir = (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "astwerk-web-"));
@@ -188,6 +190,55 @@ test("M01.11: a reply belongs to the polled device and request once. A timed-out
   assert.equal((await poll()).request, undefined);
   assert.equal((await post(base + "/device/revoke", {}, a.secret)).status, 204);
   assert.equal((await send()).status, 401);
+});
+
+test("each ChatGPT conversation gets the working standard once, and the person's rules again when they change", async (t) => {
+  const { base, flow } = await setup(t), app = await desktop(t, base, "Garden", true), { code } = await app.pair();
+  const { call } = await chat(t, base, (await flow.authorize(code)).access_token), rules = `/projects/${app.id}/context/rules`;
+  const set = async (text) => app.ok("PUT", rules, { body: text, expected_revision: (await app.ok("GET", rules)).revision });
+  /** What an answer brings along beside its result. */
+  const told = async (conversation, name, args) => {
+    const { content, isError } = await call(name, args, conversation), [, ...more] = textsOf(content);
+    assert.ok(!isError);
+    return more.map((text) => (text.includes("<astwerk-skill>") ? "standard" : /<astwerk-rules>\n(.*)\n/.exec(text)?.[1] ?? text));
+  };
+  await set("Write in English.");
+  const note = (title) => [{ kind: "note", title, body: "The soil in the front bed is dry.", parent: null }], save = (conversation, title) => told(conversation, "add_items", { project: app.id, items: note(title) });
+  assert.deepEqual(await told("one", "list_projects"), ["standard"]);
+  assert.deepEqual(await save("one", "Front bed"), ["Write in English."]);
+  assert.deepEqual(await save("one", "Rear bed"), []);
+  assert.deepEqual(await save("two", "Hedge"), ["standard", "Write in English."]);
+  assert.deepEqual(await save("one", "Lawn"), [], "another conversation in between changes nothing");
+  await set("Write in German.");
+  assert.deepEqual([await save("two", "Pond"), await save("two", "Shed")], [["Write in German."], []]);
+});
+
+test("an oversized relay reply consumes neither first guidance nor removal notices", async t => {
+  const { base, flow } = await setup(t), app = await desktop(t, base, "Garden", true), { code } = await app.pair();
+  const { call } = await chat(t, base, (await flow.authorize(code)).access_token), project = app.id, url = "/projects/" + project;
+  const db = openWorkspace(app.data);
+  try {
+    saveFile(db, project, { name: "Test.txt", bytes: Buffer.alloc(28 * 1024 * 1024, 65), mime: "text/plain", parent: null }, { limit: 30 * 1024 * 1024 });
+  } finally { db.close(); }
+  const set = async (body, vision) => {
+    const rev = async () => (await app.ok("GET", url + "/rev")).rev;
+    await app.ok("PUT", url + "/context/rules", { expected_revision: await rev(), body });
+    await app.ok("PUT", url + "/context/vision", { expected_revision: await rev(), vision, confirmed: true });
+  };
+  const page = async (session, view = "tree") => (await call("inspect_project", { project, view }, session)).content[0].text;
+  const refused = session => assert.rejects(page(session, "export"), /413|too_large/);
+  const once = async (session, patterns) => {
+    const replies = await Promise.all([page(session), page(session)]);
+    for (const match of patterns) assert.equal(replies.filter(text => match.test(text)).length, 1, session + " " + match);
+  };
+  await set("ProjectRule123", "ProjectVision123");
+  const first = [/ProjectRule123/, /ProjectVision123/, /astwerk-writing /];
+  await Promise.all([refused("a"), once("b", first)]);
+  await once("a", first);
+  await set("", "");
+  const removed = [/has removed the vision/, /has removed the working rules/];
+  await Promise.all([refused("b"), once("a", removed)]);
+  await once("b", removed);
 });
 
 test("A relay restart resumes a permitted device. A closed desktop takes no jobs and no data waits for it", async (t) => {

@@ -13,7 +13,7 @@ import { digestOf } from "../src/server/blobs.mjs";
 import * as blobs from "../src/server/blobs.mjs";
 import { attach } from "../src/server/capture.mjs";
 import { addTemporary, deleteTemporary, updateTemporary } from "../src/server/temporary.mjs";
-import { deleteTemplate, renameTemplate, saveProjectTemplate } from "../src/server/templates.mjs";
+import { deleteTemplate } from "../src/server/templates.mjs";
 import { addItem, item, updateItem } from "../src/server/items.mjs";
 import { markRead, readLearning } from "../src/server/learning.mjs";
 import { createProject, project, purgeProject, setArchived, trashProject, updateProject } from "../src/server/projects.mjs";
@@ -697,12 +697,14 @@ test("R1: stale deletes of restored templates and temporary entries conflict on 
   const { dir, db, id } = setup(t), reader = openWorkspace(dir);
   try {
     addItem(db, id, { kind: "topic", title: "Branch" });
-    const draft = addTemporary(db, id, { title: "before" }), template = saveProjectTemplate(db, { project: id, name: "Original" });
+    const draft = addTemporary(db, id, { title: "before" });
+    db.run("INSERT INTO templates(kind, name, source_project, content, created_at, updated_at) VALUES ('project','Original',?,'{}','x','x')", id);
     const copy = await createBackup(dir);
     const edited = updateTemporary(reader, id, draft.id, { title: "changed" }, draft.revision);
-    const renamed = renameTemplate(reader, template.id, "Changed", template.revision);
+    const copyId = reader.get("SELECT id FROM templates").id;
+    reader.run("UPDATE templates SET name = 'Changed', revision = 2 WHERE id = ?", copyId);
     const removeDraft = () => deleteTemporary(reader, id, draft.id, edited.revision);
-    const removeTemplate = () => deleteTemplate(reader, template.id, renamed.revision);
+    const removeTemplate = () => deleteTemplate(reader, copyId, 2);
     removeDraft();
     removeTemplate();
     await live(dir, copy);

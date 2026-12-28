@@ -133,7 +133,7 @@ async function poll() {
         const message = filing.failed ? t("Automatic filing paused.")
           : filing.created ? tn(filing.created, "The assistant added and filed {n} task.", "The assistant added and filed {n} tasks.")
           : filing.filed ? tn(filing.filed, "The assistant filed {n} task.", "The assistant filed {n} tasks.")
-          : t("The assistant finished checking the inbox.");
+          : t("The assistant finished checking the tasks.");
         toast(message, "", { label: t("Review"), run: guard(async () => {
           await part("todos");
           if (open()) await ACTIONS["td-organize"]({ dataset: { mode: "automatic" } });

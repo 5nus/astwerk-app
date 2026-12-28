@@ -11,10 +11,10 @@ function neighbour(key, id, { cards, order, points }) {
   const step = STEPS[key], point = points.get(id), card = cards.find((each) => each.id === id);
   if (key === "ArrowUp" || key === "ArrowDown") return order[order.indexOf(id) + step];
   if (point.row || point.side === -step) return point.parent;
-  const next = cards.find(({ id: child, parent, side }) => child !== null && parent === id && side === step)?.id ?? card.rows[0];
+  // Both topics and notes have a side. On a one-card page either arrow can reach it.
+  if (point.nucleus) return order.find(child => points.get(child).side === step) ?? order[1];
   // Outwards from a topic at the rim: into it.
-  if (next === undefined && card.closed && card.children.length + card.entries.length) showInTree(id);
-  return next;
+  if (card.closed && card.children.length + card.entries.length) showInTree(id);
 }
 
 /** What a key does on the map, or nothing. */

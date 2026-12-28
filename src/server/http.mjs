@@ -138,7 +138,7 @@ export function boardHandler(db, { info = () => ({ version: VERSION }), ...own }
     if (!/^(auto|root|\d+)$/.test(parent)) throw new UserError("Ungültiger Ablageort.");
     const file = { name: query.get("name") ?? "Datei", mime: req.headers["content-type"], bytes: await readBody(req, FILE_LIMIT, tooLarge) };
     if (!temporary) return createAttachment(db, project, { ...file, parent: parent === "root" ? null : parent === "auto" ? parent : identifier(parent) }, query.get("request_id") ?? undefined);
-    return createTemporary(db, project, { title: query.get("title") ?? undefined, expiresAt: query.get("expiresAt") ?? undefined, expiresInMinutes: minutes === null ? undefined : Number(minutes), file }, query.get("request_id") ?? undefined, { limit: FILE_LIMIT });
+    return createTemporary(db, project, { workspace: query.get("workspace") ?? undefined, title: query.get("title") ?? undefined, expiresAt: query.get("expiresAt") ?? undefined, expiresInMinutes: minutes === null ? undefined : Number(minutes), file }, query.get("request_id") ?? undefined, { limit: FILE_LIMIT });
   }
 
   return async (req, res, url) => {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { astwerk, until } from "./page.mjs";
+import { astwerk, garden, until } from "./page.mjs";
 
 const image = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIW2P4//8/AwAI/AL+p5HVOQAAAABJRU5ErkJggg==";
 async function share(own, input = {}, payload) {
@@ -50,8 +50,8 @@ test("R2/U05: a clip in an earlier generation must not land under a reused desti
 
 for (const screenshot of [false, true]) test("U03/R2: the selected project, topic and " + (screenshot ? "screenshot" : "selection") + " survive a lost reply", async t => {
   const own = await astwerk(t), { page, items, call } = own;
-  const { id } = await call("POST", "/api/projects", { name: "Other", template: true });
-  const [target] = await items(id);
+  const { id } = await call("POST", "/api/projects", { name: "Other" });
+  const target = await call("POST", `/api/projects/${id}/items`, { title: "Other topic", kind: "topic" });
   const save = await share(own, {}, screenshot ? { image, comment: "clip note" } : undefined);
   await page.locator("#clip-project").selectOption(String(id));
   await page.locator("#clip-parent").selectOption(String(target.id));

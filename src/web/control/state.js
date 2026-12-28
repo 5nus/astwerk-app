@@ -6,17 +6,21 @@ import { here } from "../parts.js";
 
 /** Draws the open section again. */
 export const repaint = () => { if (S.view === "control" && S.data) here.control?.render($("#view")); };
-const mine = (name) => `${S.data.project.id}:${name}`;
+const mine = (name) => `${S.data.generation}:${S.data.project.id}:${name}`;
 
 const slots = new Map();
-/** { value, error } of a request, sent again when `key` changes. The last value stays until the next one is there, so no change ever empties the page. */
-export function slot(name, key, load) {
-  const id = mine(name), own = slots.get(id) ?? {};
+/** Reuse the last value during a refresh unless it needs a fresh result.
+ * Every request owns a distinct slot, even when a key comes back (A → B → A).
+ * With no loader, only read the matching slot. */
+export function slot(name, key, load, { fresh = false } = {}) {
+  const id = mine(name), before = slots.get(id);
+  if (before && before.key === key) return before;
+  if (!load) return {};
+  const own = fresh ? { key } : { ...before, key };
   slots.set(id, own);
-  if (own.key !== key) {
-    own.key = key;
-    load().then((value) => ({ value, error: null }), (error) => ({ error })).then((answer) => { if (own.key === key) { Object.assign(own, answer); repaint(); } });
-  }
+  load().then((value) => ({ value, error: null }), (error) => ({ error })).then((answer) => {
+    if (slots.get(id) === own && own.key === key) { Object.assign(own, answer); repaint(); }
+  });
   return own;
 }
 /** The next drawing asks again for one of them, or for all that failed. */

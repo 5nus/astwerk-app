@@ -3,14 +3,19 @@
 // assessment and suggestions; the person decides about those. With permission
 // a companion program may also start a review by itself.
 import { randomUUID } from "node:crypto";
+import { currentVision } from "./guidance.mjs";
 import { summary, vision } from "./activity.mjs";
 import { RUN_MS, assistantBoard, assistantPacket, configureAssistant, grants, manageDelegation, remember, rememberCompanion, settle } from "./assistant.mjs";
 import { appendEntry } from "./diary.mjs";
 import { UserError, conflict } from "./errors.mjs";
-import { addItem } from "./items.mjs";
+import { END } from "./half-sentences.mjs";
+import { addItem, placesOf } from "./items.mjs";
 import { project as projectOf } from "./projects.mjs";
+import { forCompanion } from "./review-budget.mjs";
 import { safe, sha } from "./timeline.mjs";
+import { changeTodos, liveTodos } from "./todos.mjs";
 import { saveState, stateOf } from "./work.mjs";
+import { mentionOf } from "../shared/references.mjs";
 
 const HOUR = 3_600_000;
 /** After this many failures on the same content, asking again would only cost quota. */
@@ -34,7 +39,7 @@ export function checkRevision(db, id, expected) {
 const waiting = ({ status }) => status === "open" || status === "later";
 
 export function reviewBoard(db, id) {
-  const state = reviewState(db, id), signals = new Map(), { companions, requests, delegations, epoch, failures, ...shown } = state;
+  const state = reviewState(db, id), signals = new Map(), { companions, requests, delegations, epoch, failures, outline, rules, temporary, ...shown } = state;
   const suggestions = db.all(`SELECT id, status, task, data FROM project_suggestions WHERE project_id = ? AND status <> 'filing'
     ORDER BY status IN ('open','later') DESC, status = 'open' DESC, json_extract(data, '$.at') DESC, coalesce(json_extract(data, '$.rank'), rowid) LIMIT 60`, id)
     .map(({ data, ...row }) => ({ ...JSON.parse(data), ...row })).map((row) => ({ ...row, stale: outdated(db, id, row, signals) }));
@@ -60,17 +65,43 @@ function live(db, id, item) {
   if (!row) throw new UserError("Beleg fehlt im aktuellen Projekt.");
   return row;
 }
+/** The lowest topic all of the evidence belongs to. What concerns several branches belongs to the whole project. */
+function sharedTopic(db, id, evidence) {
+  const { byId, topics } = placesOf(db, id);
+  // For each entry: every topic it stands at or is assigned to with all above it, and how deep each of them lies.
+  const [first = new Map(), ...others] = evidence.map((entry) => {
+    const own = byId.get(entry.id), depths = new Map();
+    for (const start of own?.kind === "topic" ? [own.id] : [own?.parent, ...topics.get(entry.id) ?? []]) {
+      const path = new Set();
+      for (let at = start; at && !path.has(at); at = byId.get(at)?.parent) path.add(at);
+      [...path].forEach((topic, up) => depths.set(topic, path.size - up));
+    }
+    return depths;
+  });
+  const shared = [...first].filter(([topic]) => byId.get(topic)?.kind === "topic" && others.every((depths) => depths.has(topic)));
+  return shared.sort(([, a], [, b]) => b - a)[0]?.[0] ?? null;
+}
+const ended = (text) => (/[.!?…]["“”»)]*$/.test(text) ? text : `${text}.`);
+/** Puts a new task into the to-do folder of its topic, if all filed tasks there lie in the same one. */
+function fileBeside(db, id, task, topic, actor) {
+  const { topics } = placesOf(db, id), { assignments } = liveTodos(db, id), folders = new Set([...topics].filter(([other, own]) => other !== task.id && own.has(topic)).flatMap(([other]) => assignments[other] ?? []));
+  if (folders.size === 1) changeTodos(db, id, { op: "file_task", id: task.id, folders: [...folders] }, actor);
+}
 /** The task of a suggestion: an open one it names, or a new one that says where it comes from. */
-function taskFor(c, id, { action, reason, benefit, goal, evidence, uncertainty, actor, revision }, task) {
+function taskFor(c, id, { action, reason, benefit, goal, evidence, uncertainty, at }, task) {
   if (task) {
     const { kind, status } = live(c.db, id, task);
     if (kind !== "task" || status === "done") throw new UserError("Nur offene Aufgaben verknüpfen.");
     c.track(id, [task]);
     return task;
   }
-  const source = `Projektabgleich R${revision} · ${actor} · ${evidence.map((entry) => `#${entry.id}`).join(", ") || "Vision"}`;
-  const body = [goal, reason, `Nutzen: ${benefit}`, uncertainty && `Offen: ${uncertainty}`, source].filter(Boolean).join("\n\n");
-  const created = addItem(c.db, id, { parent: null, kind: "task", title: action, body }, { actor: c.actor, review: !c.person });
+  const entries = evidence.map((entry) => mentionOf(entry.id)), based = entries.length ? new Intl.ListFormat("de").format(entries) : "die Vision des Projekts";
+  const source = `Diese Aufgabe stammt aus dem Projektabgleich vom ${new Date(at).toLocaleDateString("de-DE", { dateStyle: "long" })} und stützt sich auf ${based}.`;
+  // The first sentence is the title, without its full stop. Goal and benefit are what somebody hopes for, not facts, so the text says whose words they are.
+  const end = END.exec(action)?.index ?? action.length, said = (text) => `„${ended(text)}“`;
+  const body = [[ended(reason), action.slice(end + 1).trim() && `Vorgeschlagen ist: ${said(action)}`, `Der Vorschlag dient diesem Ziel: ${said(goal)}`, benefit !== goal && `Er soll bewirken: ${said(benefit)}`].filter(Boolean).join(" "), uncertainty && ended(uncertainty), source].filter(Boolean).join("\n\n");
+  const parent = sharedTopic(c.db, id, evidence), created = addItem(c.db, id, { parent, kind: "task", title: action.slice(0, end) + (action[end] ?? "").replace(".", ""), body }, { actor: c.actor, review: !c.person });
+  fileBeside(c.db, id, created, parent, c.actor);
   c.changes.created.push(created);
   return created.id;
 }
@@ -155,30 +186,29 @@ export function manageReview(c, request) {
 // ── The packet ──────────────────────────────────────────────
 
 const snapshotOf = (c, id, run) => sha(JSON.stringify([run, c.history, signalOf(c.db, id, c.history), projectOf(c.db, id).rev]));
-const GROUPS = { open: ["task", 0], done: ["task", 1], decisions: ["decision"], questions: ["question", 0], topics: ["topic"], findings: ["finding"] };
-function group({ db }, id, [kind, done]) {
-  const from = `FROM items WHERE project_id = ? AND deleted IS NULL AND kind = ?${done === undefined ? "" : " AND (status IS 'done') = ?"}`, values = [id, kind, ...(done === undefined ? [] : [done])];
-  const { total } = db.get(`SELECT count(*) AS total ${from}`, ...values);
+const GROUPS = { open: "kind = 'task' AND status IS NOT 'done'", done: "kind = 'task' AND status = 'done'", topics: "kind = 'topic'", notes: "kind NOT IN ('topic','task')" };
+function group({ db }, id, which) {
+  const from = `FROM items WHERE project_id = ? AND deleted IS NULL AND ${which}`, { total } = db.get(`SELECT count(*) AS total ${from}`, id);
   const items = db.all(`SELECT id, item_revision, status, parent_id AS parent, substr(title, 1, 120) AS title, substr(body, 1, 140) AS excerpt, length(substr(body, 1, 141)) > 140 AS clipped
-    ${from} ORDER BY updated_at DESC, id DESC LIMIT 6`, ...values);
+    ${from} ORDER BY updated_at DESC, id DESC LIMIT 6`, id);
   return { total, items, truncated: items.length < total };
 }
-/** Contradictions, and what blocks unfinished work. */
-const tensions = ({ db }, id) => db.all(`SELECT l.from_id AS source, l.to_id AS target, l.relation FROM links l JOIN items a ON a.id = l.from_id JOIN items b ON b.id = l.to_id
-  WHERE l.project_id = ? AND a.deleted IS NULL AND b.deleted IS NULL AND (l.relation = 'contradicts' OR (l.relation = 'blocks' AND a.status IS NOT 'done' AND b.status IS NOT 'done')) ORDER BY l.id DESC LIMIT 13`, id);
+/** What blocks unfinished work. */
+const blockades = ({ db }, id) => db.all(`SELECT l.from_id AS source, l.to_id AS target, l.relation FROM links l JOIN items a ON a.id = l.from_id JOIN items b ON b.id = l.to_id
+  WHERE l.project_id = ? AND a.deleted IS NULL AND b.deleted IS NULL AND l.relation = 'blocks' AND a.status IS NOT 'done' AND b.status IS NOT 'done' ORDER BY l.id DESC LIMIT 13`, id);
 const recentEvents = ({ db }, id) => db.all(`SELECT id, at, operation, version, json_extract(data, '$.items') AS items, json_extract(data, '$.outcomeNote') AS note FROM history_events
   WHERE project_id = ? AND changed = 1 AND outcome = 'ok' AND (json_extract(data, '$.contentChanged') = 1 OR json_extract(data, '$.outcomeNote') IS NOT NULL) ORDER BY id DESC LIMIT 8`, id)
   .map(({ items, note, ...event }) => {
-    const { stage, kind, text, revises } = JSON.parse(note) ?? {};
-    return { ...event, items: JSON.parse(items).slice(0, 8), ...(note && { outcome: { stage, kind, text: text.slice(0, 240), revises } }) };
+    const { text, revises } = JSON.parse(note) ?? {};
+    return { ...event, items: JSON.parse(items).slice(0, 8), ...(note && { outcome: { text: text.slice(0, 240), revises } }) };
   });
 
-function packetOf(c, id, state, { standard } = {}) {
+function packetOf(c, id, state) {
   const { db, history } = c, { pending, policy } = state, unattended = pending.auto, { revision, vision: goal } = vision(db, id);
-  const groups = Object.fromEntries(Object.entries(GROUPS).map(([name, choice]) => [name, group(c, id, choice)])), links = tensions(c, id), recent = history ? summary(db, id) : null;
+  const groups = Object.fromEntries(Object.entries(GROUPS).map(([name, choice]) => [name, group(c, id, choice)])), links = blockades(c, id), recent = history ? summary(db, id) : null;
   c.track(id, [...Object.values(groups).flatMap(({ items }) => items.map((entry) => entry.id)), ...links.slice(0, 12).flatMap(({ source, target }) => [source, target])]);
   return {
-    ...assistantPacket(db, id, state, { manual: !unattended, standard }), project: id, revision, snapshot: snapshotOf(c, id, pending.run), run: pending.run, focus: pending.focus, vision: goal, groups,
+    ...assistantPacket(db, id, state, { standard: !!c.reviewProject }), project: id, revision, snapshot: snapshotOf(c, id, pending.run), run: pending.run, focus: pending.focus, ...currentVision(db, id), groups,
     links: links.slice(0, 12), links_truncated: links.length > 12, history, events: history ? recentEvents(c, id) : null,
     previous: history ? db.all("SELECT status, task, json_extract(data, '$.action') AS action FROM project_suggestions WHERE project_id = ? AND status <> 'filing' ORDER BY rowid DESC LIMIT 12", id) : undefined,
     summary: recent?.markdown.slice(0, 2000), summary_truncated: recent?.markdown.length > 2000, days: recent?.days, limit: unattended ? policy.limit : 5,
@@ -210,13 +240,13 @@ function claimRequest(c, id, state, provider, event) {
   const { model } = pending.relay, named = model && { model };
   Object.assign(pending, { claimed: now, signal: signalOf(db, id, c.history), provider, event, ...named });
   db.touch(id, c.actor, "Auftrag vom Companion abgerufen");
-  const packet = { ...packetOf(c, id, state, { standard: true }), ...named };
+  const packet = { ...packetOf(c, id, state), ...named };
   if (pending.task) c.track(id, [pending.task]);
   pending.allowed = [...shownIn(packet), ...(pending.task ? [pending.task] : [])];
   settle(state, pending.run, { state: "running", started: now, ...named });
   c.audit.review = { action: "claim", provider, model, event, focus: pending.focus };
   saveState(db, id, state);
-  return packet;
+  return c.reviewProject ? forCompanion(packet) : packet;
 }
 /** Whether the rules the person set call for a review now. */
 function due(db, state, { event, current, changed, attempts, now }) {
@@ -257,12 +287,12 @@ export function beginReview(c, { project, event = "poll", provider, run, compani
   remember(state, { id: state.pending.run, at: now, focus, state: "running", via: "automatic", ...(provider && { provider }), ...named });
   c.audit.review = { action: "begin", provider, model: model || undefined, event, trigger };
   saveState(db, id, state);
-  return packet;
+  return c.reviewProject ? forCompanion(packet) : packet;
 }
 export function failReview(c, { project, run, failure }) {
   const { db } = c, id = c.project(project, true), state = reviewState(db, id), { pending } = state;
   if (pending?.run !== run || !(pending.auto || pending.claimed)) throw denied("Kein passender Lauf.");
-  const paused = ["quota", "login", "client"].includes(failure);
+  const paused = ["quota", "login", "client", "too_large"].includes(failure);
   if (pending.auto) {
     state.failure = { at: Date.now(), reason: failure, paused };
     state.failures = { signal: pending.signal, count: (state.failures?.signal === pending.signal ? state.failures.count : 0) + 1 };
@@ -285,22 +315,23 @@ export function armReview(db, id) {
 // ── The answer ──────────────────────────────────────────────
 
 function saveSuggestion(c, id, state, suggestion, provenance, saved) {
-  const { db } = c, { pending, policy } = state, { action, reason, goal, benefit, uncertainty = "-", category, items, task: named, create } = suggestion;
+  const { db } = c, { pending, policy } = state, { action, reason, goal, benefit, uncertainty = "-", items, task: named, create } = suggestion;
   for (const text of [action, reason, goal, benefit, uncertainty]) said(text);
   const key = titleKey(action), refs = [...new Set([...items, ...(named ? [named] : [])])];
   if (!key) throw new UserError("Konkrete Handlung fehlt.");
   if (c.reviewProject && refs.some((entry) => !pending.allowed.includes(entry))) throw denied("Nur Belege aus dem Auftrag verwenden.");
   const evidence = refs.map((entry) => live(db, id, entry));
   if (!evidence.length && !vision(db, id).vision.trim()) throw new UserError("Eintrag oder Vision als Beleg erforderlich.");
-  if (category === "conflict" && evidence.length < 2) throw new UserError("Beide widersprüchlichen Einträge belegen.");
   c.track(id, refs);
   // The same suggestion may come again once what it rested on has changed.
   const prior = db.get("SELECT id, status, task, data FROM project_suggestions WHERE project_id = ? AND normalized = ?", id, key);
   if (prior && (!waiting(prior) || prior.task !== (named ?? null) || create || saved.some((each) => each.suggestion === prior.id) || !outdated(db, id, JSON.parse(prior.data)))) throw new UserError("Vorschlag bereits erfasst oder verworfen.");
   checkNewTask(db, id, key, named);
-  if (create && !(provenance.auto && policy.tasks && pending.tasks && ["gap", "next"].includes(category) && !named && !suggestion.uncertainty && evidence.length)) throw denied("Automatische Anlage nicht freigegeben oder unzureichend belegt.");
-  const data = { ...suggestion, ...provenance, evidence, rank: saved.length }, task = create || named ? taskFor(c, id, data, named) : null, ref = prior?.id ?? randomUUID();
-  db.run("INSERT INTO project_suggestions VALUES (?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET data = excluded.data", ref, id, key, create ? "accept" : "open", task, JSON.stringify(data));
+  if (create && !(provenance.auto && policy.tasks && pending.tasks)) throw denied("Automatische Anlage nicht freigegeben oder unzureichend belegt.");
+  // Where something is in doubt, the person decides: then it is a suggestion like any other.
+  const certain = create && !named && !suggestion.uncertainty && evidence.length > 0;
+  const data = { ...suggestion, ...provenance, evidence, rank: saved.length }, task = certain || named ? taskFor(c, id, data, named) : null, ref = prior?.id ?? randomUUID();
+  db.run("INSERT INTO project_suggestions VALUES (?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET data = excluded.data", ref, id, key, certain ? "accept" : "open", task, JSON.stringify(data));
   return { suggestion: ref, task };
 }
 export function submitReview(c, { project, run, snapshot, assessment, suggestions, expected_revision: expected }) {
@@ -320,7 +351,7 @@ export function submitReview(c, { project, run, snapshot, assessment, suggestion
   state.last = { ...provenance, assessment: said(assessment), focus };
   // Why each suggestion was made belongs to the record, not only to the board.
   c.audit.review = { action: "submit", auto, provider: provenance.provider, model: provenance.model, event: provenance.event, focus,
-    saved: saved.map((each, index) => ({ ...each, category: suggestions[index].category, reason: suggestions[index].reason.slice(0, 300) })) };
+    saved: saved.map((each, index) => ({ ...each, reason: suggestions[index].reason.slice(0, 300) })) };
   settle(state, run, { state: "done", finished: at, actor: provenance.actor, assessment: state.last.assessment.slice(0, 600), suggestions: saved.length });
   if (auto && policy.companion?.journal && !pending.refresh)
     appendEntry(c, id, [`## Automatischer Projektabgleich · R${expected} · ${provider}`, state.last.assessment, ...suggestions.map(({ action, items }) => `- ${action} (${items.map((entry) => `#${entry}`).join(", ") || "Vision"})`)].join("\n\n"));

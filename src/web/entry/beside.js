@@ -4,6 +4,7 @@ import { $, ACTIONS, S, html, isTopic, item, remember, render as redraw, splitVi
 import { here, part as load } from "../parts.js";
 import { flush, keyOf } from "./drafts.js";
 import { closeEditor, openItem } from "./editor.js";
+import { descriptionBlock } from "./descriptions.js";
 import { fieldsView } from "./fields.js";
 import { fileLink, fileText, mountText } from "./file.js";
 import { addressField, byline, kindSign, pinTool, read, readTool, sheet, show, stateLine, textFields, titleField, tool, writeTool } from "./pane.js";
@@ -16,7 +17,7 @@ const entry = () => { const i = held && item(held.id); return i && keyOf(i) === 
 const swap = () => t("Swap this entry with the one in the editor");
 const pane = sheet("be", $("#beside"), {
   bar: (i) => html`${kindSign(i, 14)}<span class="ed-gap"></span>${stateLine(pane)}${!i.file && [writeTool("be-write"), readTool(pane, i)]}${pinTool(i)}${tool("beside-swap", "columns", swap(), { size: 17 })}${tool("beside-close", "x", t("Close second view"))}`,
-  content: (i) => html`<div class="ed-lead" data-key="lead">${byline(i)}</div>${titleField(pane)}${addressField(pane, i)}${fieldsView(i, false)}${i.file && (viewerKind(i) ? here.viewer.viewer(i) : fileLink(i))}${textFields(pane, i)}${i.file && !viewerKind(i) && fileText(i, true)}`,
+  content: (i) => html`<div class="ed-lead" data-key="lead">${byline(i)}</div>${titleField(pane)}${addressField(pane, i)}${fieldsView(i, false)}${descriptionBlock(i)}${i.file && (viewerKind(i) ? here.viewer.viewer(i) : fileLink(i))}${textFields(pane, i)}${i.file && !viewerKind(i) && fileText(i, true)}`,
   mounted: (i) => mountText(pane, i),
   pressed(e) {
     // An enlarged file closes first; the app does that in either sheet.

@@ -8,6 +8,7 @@ const messages = {
   options: "Bitte --provider codex, claude oder ollama angeben und --doctor oder --data ORDNER --project ID verwenden. Ollama benötigt beim Start --model NAME. --watch und --session schließen sich aus. --timeout akzeptiert 30 bis 1500 Sekunden.",
   login: "Bitte den gewählten Client mit dem Abo anmelden.", quota: "Nutzungslimit des Clients erreicht.", model: "Dieses Modell ist nicht freigegeben oder nicht lokal verfügbar. Mit --doctor prüfen.",
   permission: "KI-Schreibzugriff und die Freigabe für den gewählten Client im Projekt prüfen.", scope: "Datenordner oder Verbindung für den Projektabgleich prüfen.",
+  too_large: "Der Projektabgleich ist für den Companion zu groß. Bitte den Auftrag kürzen oder weniger Skills auswählen.",
   invalid: "Ungültiges Auftragspaket oder unbrauchbare Modellantwort.", timeout: "Zeitlimit für die Anfrage erreicht.", conflict: "Auftrag oder Projektstand hat sich geändert.",
   client: "Client nicht verfügbar oder Aufruf fehlgeschlagen. Installation, Anmeldung und Modelle mit --doctor prüfen.",
 };

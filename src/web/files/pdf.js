@@ -1,6 +1,6 @@
 // PDF pages, text and passages all use coordinates relative to the same
 // page. Only pages near the viewport need a raster image and selectable text.
-import { $, $$, S, ask, draw, guard, html, insertItem, kindLabel, loading, notice, publicView, safeUrl, saveAndReload, t, tn, topicOptions } from "../core.js";
+import { $, $$, S, ask, draw, guard, html, insertItem, loading, notice, publicView, safeUrl, saveAndReload, t, tn, topicOptions } from "../core.js";
 import { findQuote, MAX_QUOTE, passageBody, passagesOf, searchable } from "../../shared/quote.js";
 
 const box = ([x, y, w, h]) => `left:${100 * x}%;top:${100 * y}%;width:${100 * w}%;height:${100 * h}%`;
@@ -37,11 +37,10 @@ function highlights(runs, notes) {
 function keep(entry, page, quote) {
   return ask(t("Save passage"), html`<blockquote>${quote}</blockquote>
     <label>${t("Comment")}<textarea id="ps-comment" autofocus rows="3"></textarea></label>
-    <label>${t("Topic")}<select id="ps-parent">${topicOptions(entry.parent ?? null)}</select></label>
-    <label>${t("Type")}<select id="ps-kind">${["note", "finding", "question", "decision"].map((kind) => html`<option value="${kind}">${kindLabel(kind)}</option>`)}</select></label>`,
+    <label>${t("Topic")}<select id="ps-parent">${topicOptions(entry.parent ?? null)}</select></label>`,
   t("Save"), { save: () => {
     const comment = $("#ps-comment").value.trim(), parent = $("#ps-parent").value;
-    return saveAndReload(insertItem({ title: (comment || quote).split("\n")[0].slice(0, 180), kind: $("#ps-kind").value, parent: parent === "auto" ? "auto" : Number(parent) || null,
+    return saveAndReload(insertItem({ title: (comment || quote).split("\n")[0].slice(0, 180), kind: "note", parent: parent === "auto" ? "auto" : Number(parent) || null,
       body: passageBody({ quote, comment, label: entry.fileName, sha: entry.file, page }), links: [{ to: entry.id }] }));
   } });
 }

@@ -41,19 +41,19 @@ for (const [language, title, free, button, close] of [["en", "About Astwerk", "A
   });
 
 test("Astwerk's own licence opens in the app, or on the website while the package has none", async (t) => {
-  const { page, section, dialog, asked } = await settings(t, { license: { name: "EXAMPLE-1.0", text: "Example license\n\n  1. Keep <this>." } });
+  const { section, dialog, asked } = await settings(t, { license: { name: "EXAMPLE-1.0", text: "Example license\n\n  1. Keep <this>." } });
   assert.equal(await section.locator("a", { hasText: "License" }).count(), 0);
   await section.locator("[data-act=own-license]").click();
   assert.match(await dialog.locator("h2").innerText(), /License.*EXAMPLE-1\.0/);
   assert.equal(await dialog.locator("pre").textContent(), "Example license\n\n  1. Keep <this>.");
   assert.deepEqual(asked, []);
 
-  await page.unroute("**/api/licenses");
-  await page.route("**/api/licenses", (route) => route.fulfill({ json: { version, license: null, credits: false } }));
-  await page.reload();
-  const link = section.locator("a", { hasText: "License" });
+  // Start the other package with its own license response. Replacing
+  // the route during a reload can fall through to the host in WebKit.
+  const { section: other } = await settings(t);
+  const link = other.locator("a", { hasText: "License" });
   assert.deepEqual([await link.getAttribute("href"), await link.getAttribute("target")], ["https://astwerk.app/license", "_blank"]);
-  assert.equal(await section.locator("[data-act=own-license]").count(), 0);
+  assert.equal(await other.locator("[data-act=own-license]").count(), 0);
 });
 
 test("the licences of Chromium open in a window of the app", async (t) => {

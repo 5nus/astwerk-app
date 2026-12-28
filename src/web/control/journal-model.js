@@ -102,7 +102,7 @@ const OPERATION = {
   search: msg("Project search"), get_item: msg("Entry read"), get_briefing: msg("Briefing read"), inspect_project: msg("Project inspected"), project_context: msg("Project context read"), list_files: msg("File list read"),
   read_files: msg("Files read"), list_projects: msg("Project list retrieved"), get_workspace_layout: msg("Project layout read"), organize_workspace: msg("Projects arranged"), history_versions: msg("Version list read"),
   history_changes: msg("Change index read"), history_item: msg("Versions of an entry read"), history_snapshot: msg("Earlier project state read"), history_compare: msg("Project states compared"), "resources/list": msg("Resources listed"),
-  add_items: msg("Entries added"), update_item: msg("Entry updated"), link_items: msg("Entries linked"), apply_project_changes: msg("Change set"), undo_project_changes: msg("Change set undone"), capture_text: msg("Text captured"),
+  add_items: msg("Entries added"), update_item: msg("Entry updated"), link_items: msg("Entries linked"), apply_project_changes: msg("Change set"), undo_project_changes: msg("Change set undone"), suggest_outline: msg("Outline suggested"), capture_text: msg("Text captured"),
   record_project_outcome: msg("Conversation outcomes"), stage_upload: msg("Upload prepared"), create_project: msg("Project created"), trash_project: msg("Project archived"),
   manage_project: msg("Project managed"), update_vision: msg("Vision updated"), board: msg("Edit on the board"), legacy_log: msg("Older log entry"),
 };
@@ -122,13 +122,37 @@ const FIELD = {
 };
 export const fieldName = (name) => t(FIELD[name] ?? name);
 
-/** What came of a conversation, and how far it has got. */
+/** What came of a conversation and how far it had got, as earlier records say it. */
 const OUTCOME = { discussion: msg("Discussion"), proposal: msg("Proposal"), assumption: msg("Assumption"), blocker: msg("Blocker"), resolution: msg("Clarification"), work: msg("Work") };
 const STAGE = { discussed: msg("discussed"), proposed: msg("proposed"), decided: msg("decided"), planned: msg("planned"), implemented: msg("implemented"), verified: msg("Checked") };
 export const outcomeName = (kind) => (OUTCOME[kind] ? t(OUTCOME[kind]) : kindLabel(kind));
 export const stageName = (stage) => t(STAGE[stage] ?? stage);
 
 // ── Sentences ───────────────────────────────────────────────
+
+// Keep unchanged phrases between nearby edits readable. Match whole word
+// segments only inside the small previews, never across a full document.
+const words = new Intl.Segmenter(undefined, { granularity: "word" });
+export function editSpans(removed, added, depth = 0) {
+  const pair = [{ removed, added }];
+  if (!removed || !added || depth === 2 || Math.max(removed.length, added.length) > 110) return pair;
+  const next = [...words.segment(added)], lengths = new Uint8Array(next.length + 1);
+  let best = 0, oldEnd, newEnd;
+  // Length of the shared phrase ending here, counted in string offsets.
+  for (const { index, segment } of words.segment(removed)) for (let j = next.length; j > 0; j--) {
+    lengths[j] = segment === next[j - 1].segment ? lengths[j - 1] + segment.length : 0;
+    if (lengths[j] > best) {
+      best = lengths[j];
+      oldEnd = index + segment.length;
+      newEnd = next[j - 1].index + segment.length;
+    }
+  }
+  if (best < 4) return pair;
+  const shared = removed.slice(oldEnd - best, oldEnd);
+  if (!/[\p{L}\p{N}…]/u.test(shared)) return pair;
+  return [...editSpans(removed.slice(0, oldEnd - best), added.slice(0, newEnd - best), depth + 1),
+    { shared }, ...editSpans(removed.slice(oldEnd), added.slice(newEnd), depth + 1)];
+}
 
 const kindWord = (kind) => (kind ? kindLabel(kind) : t("Entry"));
 
@@ -137,7 +161,7 @@ export function wordsOf({ op, item, kind, title, detail, fields = [] }, named) {
   const { from, to, toTitle, relation = "relates", parent, status, title: renamed, name } = detail ?? {}, link = op.endsWith("linked");
   return {
     kind: kindWord(kind), entry: named(item, title), fields: fields.map(fieldName).join(", "), name: name ?? to ?? "?", from: link ? named(from ?? item, title) : renamed?.from ?? "", to: link && named(to, toTitle),
-    relation: relationLabel(relation), place: parent && named(parent.to), status: status && stateLabel(kind, status.to),
+    relation: relationLabel(relation), place: parent && named(parent.to), status: status && stateLabel(status.to),
   };
 }
 const SENTENCE = {
@@ -157,10 +181,10 @@ function sentenceFor({ op, detail, fields = [] }) {
 export const describe = (change, named) => rich(sentenceFor(change), wordsOf(change, named));
 
 /** What an edit replaced, as short lines. */
-export function fieldLines({ op, kind, detail }, targets = {}) {
+export function fieldLines({ op, detail }, targets = {}) {
   const line = (name, text, as = (value) => value ?? "") => detail?.[name] && t(text, { from: as(detail[name].from), to: as(detail[name].to) }), { body, parent } = detail ?? {};
   return [
-    line("title", msg("Title: “{from}” → “{to}”")), line("status", msg("Status: {from} → {to}"), (value) => stateLabel(kind, value) ?? tc("status", "none")), line("kind", msg("Kind: {from} → {to}"), kindWord),
+    line("title", msg("Title: “{from}” → “{to}”")), line("status", msg("Status: {from} → {to}"), (value) => stateLabel(value) ?? tc("status", "none")), line("kind", msg("Kind: {from} → {to}"), kindWord),
     line("parent", op === "moved" ? msg("Previously: {from}") : msg("Location: {from} → {to}"), (id) => (id === null ? t("Project level") : targets[id]?.title ? t("“{title}”", targets[id]) : t("a topic that no longer exists"))),
     body && t("Text: {from} → {to} characters", { from: formatNumber(body.fromLength), to: formatNumber(body.toLength) }), line("url", msg("Address changed")), line("fileName", msg("File: “{from}” → “{to}”")), !parent && line("position", msg("Order changed")),
   ].filter(Boolean);
@@ -168,7 +192,8 @@ export function fieldLines({ op, kind, detail }, targets = {}) {
 
 const COUNTED = { created: [msg("{n} created")], updated: [msg("{n} edited")], moved: [msg("{n} moved")], deleted: [msg("{n} deleted")], restored: [msg("{n} restored")], linked: [msg("{n} new link"), msg("{n} new links")], unlinked: [msg("{n} link removed"), msg("{n} links removed")] };
 /** "5 changes: 3 created, 2 edited". A very large version lists only its first changes. */
-export function tally({ changes, total }) {
-  const by = Map.groupBy(changes, ({ op }) => op), counts = Object.entries(COUNTED).filter(([op]) => by.has(op)).map(([op, [one, many = one]]) => tn(by.get(op).length, one, many));
-  return `${tn(total, "{n} change", "{n} changes")}${counts.length ? `: ${counts.join(", ")}` : ""}${total > changes.length ? ` ${t("(selection)")}` : ""}`;
+export function tally({ changes, total, totals }) {
+  const by = Map.groupBy(changes, ({ op }) => op), count = op => totals?.[op] ?? by.get(op)?.length;
+  const counts = Object.entries(COUNTED).filter(([op]) => count(op)).map(([op, [one, many = one]]) => tn(count(op), one, many));
+  return `${tn(total, "{n} change", "{n} changes")}${counts.length ? `: ${counts.join(", ")}` : ""}${!totals && total > changes.length ? ` ${t("(selection)")}` : ""}`;
 }

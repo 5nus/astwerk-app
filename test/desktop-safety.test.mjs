@@ -637,7 +637,7 @@ test("R09/R13: revocation during a file write rolls back the attachment and the 
   const { db, id } = setup(t);
   allow(db, "cursor", { write: true, projects: [id] });
   const c = connected(db), save = OPERATIONS.find(op => op.name === "save_files");
-  const args = { project: id, parent: null, files: [{ name: "test.txt", text: "shield" }], request_id: "file" };
+  const args = { project: id, parent: null, files: [{ name: "test.txt", text: "shield", description: "Probe für den Entzug einer Freigabe." }], request_id: "file" };
   const before = db.get("SELECT rev FROM projects WHERE id=?", id).rev;
   await assert.rejects(invoke(c, { ...save, run(call, fields) {
     const value = save.run(call, fields);
@@ -871,12 +871,4 @@ test("F02/F15: a BOM cannot fall back to a different encoding, legacy table conv
   assert.equal(text, "a,b\n1,Köln");
   const changed = saveTextFile(db, entry.id, { text: text.replace("1", "2"), file });
   assert.deepEqual(readBlob(db, changed), Buffer.from("\ufeffa,b\r\n2,Köln"));
-});
-
-test("P01/X01: a decision successor cannot be inferred by coercing a malformed ID", t => {
-  const { db, id } = setup(t);
-  const old = addItem(db, id, { title: "Old", kind: "decision" }), next = addItem(db, id, { title: "New", kind: "decision" });
-  for (const successor of [[next.id], next.id + "e0", { toString: null }, "0x" + next.id.toString(16)])
-    assert.throws(() => updateItem(db, old.id, { successor }), { status: 400 });
-  assert.equal(items(db, id).find(entry => entry.id === old.id).successor, old.successor);
 });

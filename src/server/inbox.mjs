@@ -1,5 +1,5 @@
-// The inbox holds what lies on the project level without a topic; tasks have
-// their own among the to-dos. Suggestions come from the local rules or from a
+// The inbox holds project-level entries without a topic, except for tasks
+// in the separate to-do list. Suggestions come from the local rules or from a
 // connected AI application, and neither moves anything.
 import { sharedWords, suggestParent } from "./classify.mjs";
 import { now } from "./database.mjs";

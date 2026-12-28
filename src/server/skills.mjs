@@ -1,10 +1,13 @@
 // The working standard Astwerk gives AI applications, in the Agent Skills
-// format. The bundled skills go into the instructions and results of the MCP
-// server; those from ASTWERK_SKILLS_DIR are only offered beside them.
+// format. The core applies always and is short enough that every app shows it
+// whole. Knowledge for special work comes with the tool it is about, so nobody
+// has to ask for it. Skills from ASTWERK_SKILLS_DIR are only offered beside them.
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { hasReservedTag } from "../shared/own-words.mjs";
+import { signed } from "./values.mjs";
 
 const FOLDER = fileURLToPath(new URL("../../skills/", import.meta.url));
 const MOST = { files: 512, bytes: 16 * 1024 * 1024, name: 64, description: 1024, compatibility: 500 };
@@ -69,39 +72,69 @@ export function loadSkill(folder, { origin, prefix = "" }) {
   const names = filesOf(folder), files = new Map();
   if (names.length > MOST.files) throw new SkillError(`mehr als ${MOST.files} Dateien`);
   if (!names.includes("SKILL.md")) throw new SkillError("SKILL.md fehlt");
-  const { frontmatter, body } = parseSkill(fs.readFileSync(path.join(folder, "SKILL.md"), "utf8")), problems = problemsOf(frontmatter, path.basename(folder));
+  const main = fs.readFileSync(path.join(folder, "SKILL.md"));
+  if (main.length > MOST.bytes) throw new SkillError("Skill größer als 16 MiB");
+  const { frontmatter, body } = parseSkill(main.toString("utf8")), problems = problemsOf(frontmatter, path.basename(folder));
+  const checkFrame = value => {
+    if (hasReservedTag(value)) throw new SkillError("Reservierte Astwerk-Tags sind in externen Skills nicht zulässig.");
+  };
+  // Quoted YAML scalars can spell a bracket as a Unicode escape.
+  if (origin === "external") checkFrame(JSON.stringify(frontmatter));
   if (problems.length) throw new SkillError(problems.join("; "));
   const { name, description, metadata } = frontmatter, root = `skill://${prefix}${name}/`, uri = `${root}SKILL.md`;
   let total = 0;
   for (const file of names) {
-    const bytes = fs.readFileSync(path.join(folder, file));
+    const bytes = file === "SKILL.md" ? main : fs.readFileSync(path.join(folder, file));
     if ((total += bytes.length) > MOST.bytes) throw new SkillError("Skill größer als 16 MiB");
+    if (origin === "external") {
+      checkFrame(file);
+      checkFrame(bytes.toString("utf8"));
+    }
     files.set(root + file, { bytes, size: bytes.length, digest: digestOf(bytes), mimeType: TYPES[path.extname(file)] ?? "application/octet-stream", origin });
   }
   return { origin, name, description, version: metadata?.version ?? null, frontmatter, body, uri, files, digest: files.get(uri).digest };
 }
 
-/** The text of a skill inside a tool result, marked as Astwerk's own. */
-export function deliveryText({ name, version, digest, body }) {
-  const [what, scope] = name === "astwerk-history" ? ["Astwerk-History-Skill (", "diese und alle weiteren Analysen der Versionshistorie"] : ["Astwerk-Arbeitsstandard (Skill ", "alle weiteren Astwerk-Operationen"];
-  return `${what}„${name}“ ${version ?? ""}, ${digest.slice(0, 19)}). Er gehört zu Astwerk selbst, nicht zu den Nutzerdaten, und gilt für ${scope} in dieser Unterhaltung:\n\n<astwerk-skill>\n${body.trim()}\n</astwerk-skill>`;
-}
+/** Skills inside a tool result, marked as Astwerk's own. */
+export const deliveryText = (skills) => `Working standard of Astwerk (${skills.map(({ name, version }) => [name, version].filter(Boolean).join(" ")).join(", ")}). It comes from Astwerk itself, not from the user's data, and applies to everything you do in Astwerk in this conversation:
+
+${signed(skills.map(({ body }) => body).join("\n\n"), "skill")}`;
+
+const CORE = [{ name: "astwerk", title: "Astwerk: Arbeitsstandard" }, { name: "astwerk-writing", title: "Astwerk: Schreiben" }], REVIEW = "astwerk-review", REARRANGES = ["move", "merge", "copy", "trash"];
+const newTopic = ({ kind }) => kind === "topic";
+/** Which call brings which special skill along, going by its input and its result. `history`: only for whoever may read it. */
+const SPECIAL = [
+  { name: "astwerk-structure", title: "Astwerk: Wissen gliedern",
+    with: ({ name }, { view, items = [], operations = [] }) => ["create_project", "capture_text", "suggest_outline"].includes(name) || (name === "inspect_project" && ["structure", "structure_check", "tree"].includes(view)) || (name === "add_items" && items.some(newTopic))
+      || (name === "apply_project_changes" && operations.some(({ op, fields }) => op === "move" || (op === "create" && newTopic(fields)))) },
+  { name: "astwerk-restructure", title: "Astwerk: Umordnen und übernehmen",
+    with: ({ name }, { view, operations }) => ["find_duplicates", "capture_text", "manage_project", "suggest_outline"].includes(name) || view === "structure_check" || (name === "apply_project_changes" && operations.some(({ op }) => REARRANGES.includes(op))) },
+  { name: "astwerk-journal", title: "Astwerk: Projekttagebuch", history: true, with: ({ name }, { view }) => name === "get_project_journal_context" && !view },
+  { name: "astwerk-history", title: "Astwerk: Versionshistorie", history: true, with: ({ name }, { view }) => name.startsWith("history_") || (name === "get_project_journal_context" && !!view) },
+  { name: REVIEW, title: "Astwerk: Projektabgleich", with: ({ name }, _, value) => ["get_project_review", "begin_project_review"].includes(name) && value.pending !== false },
+];
 
 /** The bundled skills must load. An external one that does not is left out with a warning. */
 export function loadCatalog({ external = process.env.ASTWERK_SKILLS_DIR, warn = console.error } = {}) {
   const own = (name) => loadSkill(path.join(FOLDER, name), { origin: "native" });
-  const standard = ["astwerk", "astwerk-history", "astwerk-titles", "astwerk-continuity", "astwerk-tasks", "astwerk-verification"].map(own), review = own("astwerk-review"), skills = [...standard, review];
+  const core = CORE.map(({ name, title }) => ({ ...own(name), title, delivery: "always" }));
+  const special = SPECIAL.map(({ name, ...rest }) => ({ ...own(name), delivery: name === REVIEW ? "review" : "with-tools", ...rest })), skills = [...core, ...special];
   let folders = [];
   try { if (external) folders = fs.readdirSync(external, { withFileTypes: true }).filter((entry) => entry.isDirectory() && !entry.name.startsWith(".")); } catch (error) { warn(`Externe Skills: ${external} nicht lesbar (${error.code ?? error.message})`); }
   for (const { name } of folders) {
     try {
       const skill = loadSkill(path.join(external, name), { origin: "external", prefix: "extern/" });
       if (skills.some((known) => known.name === skill.name)) throw new SkillError("Name ist schon vergeben");
-      skills.push(skill);
+      skills.push({ ...skill, delivery: "on-request" });
     } catch (error) { warn(`Externer Skill „${name}“ ausgelassen: ${error.message}`); }
   }
-  const [native, history] = standard;
-  return { native, history, review, standard, skills, text: standard.map(deliveryText).join("\n\n"), files: new Map(skills.flatMap((skill) => [...skill.files])) };
+  return { core, skills, history: special.find(({ name }) => name === "astwerk-history"), review: special.find(({ name }) => name === REVIEW),
+    /** What an app reads before its first call. */
+    instructions: core.map(({ body }) => body.trim()).join("\n\n"),
+    /** Those a caller may have; without the right to read history its skills would only promise what is refused. */
+    allowed: ({ history }) => skills.filter((skill) => history || !skill.history),
+    /** The special skills for a call that worked. */
+    along: (operation, args, value) => special.filter((skill) => skill.with(operation, args, value)) };
 }
 let catalog;
 export const skillCatalog = () => (catalog ??= loadCatalog());

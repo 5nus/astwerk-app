@@ -3,7 +3,7 @@ import { missing } from "./errors.mjs";
 import { descendants, items as itemsOf, links as linksOf } from "./items.mjs";
 import { project as projectOf } from "./projects.mjs";
 import { logLines } from "./timeline.mjs";
-import { liveTodos } from "./todos.mjs";
+import { folderNames, liveTodos } from "./todos.mjs";
 import { readyTasks } from "./work.mjs";
 import { KIND_LABEL, RELATION_LABEL, byPosition, statusLabel } from "../shared/vocabulary.mjs";
 
@@ -16,8 +16,8 @@ export function board(db, id, { itemsAt } = {}) {
   });
 }
 
-const current = (entry) => entry.certainty !== "outdated";
-const ref = (entry) => `[#${entry.id}] ${entry.title}${current(entry) ? "" : " (überholt)"}`;
+const oneLine = (text) => text.replace(/\s+/g, " ").trim();
+const ref = (entry) => `[#${entry.id}] ${oneLine(entry.title)}`;
 /** The first line that is no heading. */
 function firstLine({ body }) {
   const line = body.split("\n").filter((each) => !/^\s*#/.test(each)).map((each) => each.replace(/^\s*([-*>]|\d+\.)\s+/, "").trim()).find(Boolean);
@@ -26,7 +26,7 @@ function firstLine({ body }) {
 
 /** The working state as Markdown for chat apps; with a focus only that branch and what is linked to it. */
 export function briefing(db, id, focusId = null, { history = true } = {}) {
-  const { project, items, links, activity } = board(db, id);
+  const { project, items, links, activity, todos } = board(db, id);
   const byId = new Map(items.map((entry) => [entry.id, entry])), below = Map.groupBy(items.toSorted(byPosition), (entry) => entry.parent);
   const focus = focusId ? byId.get(Number(focusId)) : null;
   if (focusId && !focus) throw missing("Fokus-Eintrag nicht gefunden");
@@ -37,13 +37,13 @@ export function briefing(db, id, focusId = null, { history = true } = {}) {
     scope = items.filter((entry) => inside.has(entry.id));
   }
   const scoped = new Set(scope.map((entry) => entry.id)), of = (kind) => scope.filter((entry) => entry.kind === kind);
-  const blockers = Map.groupBy(links.filter(({ relation, from }) => relation === "blocks" && current(byId.get(from)) && byId.get(from).status !== "done"), (link) => link.to);
+  const blockers = Map.groupBy(links.filter(({ relation, from }) => relation === "blocks" && byId.get(from).status !== "done"), (link) => link.to);
   const open = of("task").filter((task) => task.status !== "done"), openIds = new Set(open.map((task) => task.id)), tasks = of("task").length;
-  const blocked = open.filter((task) => blockers.has(task.id)), questions = of("question").filter((question) => question.status !== "done");
-  const above = (entry) => { const titles = []; for (let up = byId.get(entry.parent); up; up = byId.get(up.parent)) titles.push(up.title); return titles.reverse().join(" › "); };
+  const blocked = open.filter((task) => blockers.has(task.id));
+  const above = (entry) => { const titles = []; for (let up = byId.get(entry.parent); up; up = byId.get(up.parent)) titles.push(oneLine(up.title)); return titles.reverse().join(" › "); };
 
-  const out = [`# ${project.name}: Arbeitsstand`, "",
-    `Stand ${new Date().toLocaleString("de-DE")} · ${scope.length} Einträge · Aufgaben ${tasks - open.length}/${tasks} erledigt · ${blocked.length} blockiert · ${questions.length} offene Fragen`, ""];
+  const out = [`# ${oneLine(project.name)}: Arbeitsstand`, "",
+    `Stand ${new Date().toLocaleString("de-DE")} · ${scope.length} Einträge · Aufgaben ${tasks - open.length}/${tasks} erledigt · ${blocked.length} blockiert`, ...(todos.folders.length ? [`To-do-Ordner: ${folderNames(todos)}`] : []), ""];
   if (focus) out.push(`## Fokus: ${ref(focus)}`, `Art: ${KIND_LABEL[focus.kind]}${focus.status ? `, ${statusLabel(focus)}` : ""}${focus.parent && byId.has(focus.parent) ? ` · liegt in: ${above(focus)}` : ""}`, "", focus.body || "(kein Text)", "");
   const section = (title, list, line = (entry) => `- ${ref(entry)}${firstLine(entry)}`) => {
     if (!list.length) return;
@@ -51,15 +51,8 @@ export function briefing(db, id, focusId = null, { history = true } = {}) {
     for (const entry of list) out.push(line(entry));
     out.push("");
   };
-  section("Entscheidungen", of("decision").filter(current).sort((a, b) => Number(b.status === "done") - Number(a.status === "done")),
-    (entry) => `- ${ref(entry)} (${statusLabel(entry)}${entry.certainty === "uncertain" ? ", unsicher" : ""})${firstLine(entry)}`);
   section("Nächste Schritte", readyTasks(db, project.id).filter((task) => openIds.has(task.id)).map((task) => byId.get(task.id)), (task) => `- ${ref(task)}${task.status === "active" ? " (in Arbeit)" : ""}${firstLine(task)}`);
   section("Blockiert", blocked, (task) => `- ${ref(task)} — wartet auf ${blockers.get(task.id).map(({ from }) => ref(byId.get(from))).join(", ")}`);
-  section("Offene Fragen", questions);
-  section("Erkenntnisse", of("finding").filter(current), (entry) => `- ${ref(entry)}${entry.certainty === "uncertain" ? " (unsicher)" : ""}${firstLine(entry)}`);
-  const outdated = [...of("finding"), ...of("decision")].filter((entry) => !current(entry)).length;
-  if (outdated) out.push(`${outdated} überholte ${outdated === 1 ? "Erkenntnis oder Entscheidung ist" : "Erkenntnisse und Entscheidungen sind"} nicht aufgeführt.`, "");
-  section("Dokumente", of("document"));
   const outline = [], outlined = new Set();
   const pending = [[focus ? focus.parent : null, 0]];
   while (pending.length) {
@@ -69,15 +62,16 @@ export function briefing(db, id, focusId = null, { history = true } = {}) {
       if (!scoped.has(parent) || outlined.has(parent)) continue;
       outlined.add(parent);
       const indent = depth <= 64 ? "  ".repeat(depth - 1) : `… (#${entry.parent}) `;
-      outline.push(`${indent}- ${ref(entry)} · ${KIND_LABEL[entry.kind]}${entry.status ? `, ${statusLabel(entry)}` : ""}`);
+      // In one branch, what is known there matters as much as what is to be done.
+      outline.push(`${indent}- ${ref(entry)} · ${KIND_LABEL[entry.kind]}${entry.status ? `, ${statusLabel(entry)}` : focus && entry !== focus ? firstLine(entry) : ""}`);
     }
     const children = below.get(parent) ?? [];
     for (let i = children.length - 1; i >= 0; i--) pending.push([children[i].id, depth + 1]);
   }
   if (focus) for (const entry of scope) if (!outlined.has(entry.id)) outline.push(`- ${ref(entry)} · ${KIND_LABEL[entry.kind]} (verbunden)`);
   section("Struktur", outline, (line) => line);
-  section("Verbindungen", links.filter(({ from, to }) => scoped.has(from) && scoped.has(to) && current(byId.get(from)) && current(byId.get(to))), ({ from, to, relation }) => `- [#${from}] ${RELATION_LABEL[relation][0]} [#${to}]`);
+  section("Verbindungen", links.filter(({ from, to }) => scoped.has(from) && scoped.has(to)), ({ from, to, relation }) => `- [#${from}] ${RELATION_LABEL[relation][0]} [#${to}]`);
   if (history) section("Letzte Änderungen", activity.filter((line) => !focus || scoped.has(line.item)).slice(0, 8), (line) => `- ${line.at.slice(0, 16).replace("T", " ")} ${line.actor}: ${line.summary}`);
-  out.push("---", "Verweise wie [#12] bezeichnen Einträge in Astwerk. Ergebnisse mit add_items oder update_item eintragen.");
+  out.push("---", "Verweise wie [#12] bezeichnen Einträge in Astwerk.");
   return out.join("\n");
 }

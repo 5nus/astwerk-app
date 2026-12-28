@@ -31,6 +31,7 @@ const explained = (late, status) => new UserError(late ? "Zeitlimit des Anbieter
 /** One of the services. `request` stands in for `fetch` in tests. */
 export function service(id, key, request = fetch) {
   if (NEEDS_KEY.includes(id) && !/^[!-~]{8,4096}$/.test(key ?? "")) throw new UserError("Bitte einen gültigen API-Schlüssel verbinden.");
+  const images = new Set();
   const { url, models, ms = 12_000, headers = () => ({}), path, body, text, fits, explain = explained } = SERVICES[id];
   async function call(path, signal, content) {
     let response;
@@ -55,9 +56,19 @@ export function service(id, key, request = fetch) {
         found.push(...rows.filter(isObject).map((row) => ({ ...row, id: row.id ?? row.name })));
         next = page.has_more && page.last_id && `${models}&after_id=${encodeURIComponent(page.last_id)}`;
       }
-      return new Map(found.filter((row) => typeof row.id === "string" && !(key && row.id.includes(key)) && fits(row)).map((row) => [row.id, row.id]).sort(([a], [b]) => (a < b ? -1 : 1)));
+      const available = found.filter(row => typeof row.id === "string" && !(key && row.id.includes(key)) && fits(row));
+      // Never infer that a text completion model can see a picture from its name.
+      images.clear();
+      for (const row of available) {
+        const supported = id === "ollama" ? has(row.capabilities, "vision") : id === "openrouter" ? has(row.architecture?.input_modalities, "image")
+          : has(row.input_modalities, "image") || row.capabilities?.image_input?.supported === true;
+        if (supported) images.add(row.id);
+      }
+      return new Map(available.map((row) => [row.id, row.id]).sort(([a], [b]) => (a < b ? -1 : 1)));
     },
     async ask(model, messages, signal) {
+      if (!images.has(model) && messages.some(message => message.images?.length || Array.isArray(message.content)))
+        throw new UserError("Das Modell meldet keine Bildunterstützung. Das Bild wurde nicht gesendet.");
       const answer = text(await call(path, signal, { model, ...body(messages) }));
       if (typeof answer !== "string") throw new UserError("Keine vollständige JSON-Antwort. Bitte anderes Modell testen.", 502);
       return answer;

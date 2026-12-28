@@ -58,11 +58,13 @@ const port = 9000 + Math.floor(Math.random() * 900);
 let released = dir;
 const pages = await serve(() => path.join(released, "pages")), store = await serve(() => path.join(released, "r2"));
 const releases = { feed: `${pages.base}updates/stable.json`, downloads: store.base, keys }, packaging = JSON.parse(fs.readFileSync(path.join(ROOT, "src/desktop/packaging.json"), "utf8"));
+// Verify cached archives offline against the checksums in the locked Electron package.
+const electronDownload = { checksums: JSON.parse(fs.readFileSync(path.join(ROOT, "node_modules/electron/checksums.json"), "utf8")) };
 let child;
 try {
   await Promise.all([OLD, NEW].map(async (version) => {
     const config = at(`${version}.json`);
-    fs.writeFileSync(config, JSON.stringify({ ...packaging, directories: { ...packaging.directories, output: at("dist", version) }, extraMetadata: { version, updates: releases } }));
+    fs.writeFileSync(config, JSON.stringify({ ...packaging, electronDownload, directories: { ...packaging.directories, output: at("dist", version) }, extraMetadata: { version, updates: releases } }));
     await run(process.execPath, [path.join(ROOT, "node_modules/electron-builder/cli.js"), "--config", config, "--linux", "--publish", "never", "--projectDir", ROOT], { cwd: ROOT, maxBuffer: 1e8 });
   }));
   step("zwei Pakete gebaut");

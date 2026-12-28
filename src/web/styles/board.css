@@ -71,7 +71,7 @@ body[data-view=tree] {
 .world > * { --o-area: inherit; }
 .map-area, .map-content, .map-content > *, .paper-head, .paper-content, .leaf-pill { --o-far: inherit; --o-open: inherit; --o-near: inherit; --o-meta: inherit; --o-fine: inherit; }
 .board-key, .mn-title, .mn-meta, .node-tools, .leaf-pill > * { --o-far: inherit; --o-meta: inherit; }
-.family, .topic-pages, .mnode > .fold { --o-far: inherit; }
+.family, .topic-pages, .mnode > .fold, .mn-tasks { --o-far: inherit; }
 .mn-inside, .node-tools { --o-open: inherit; }
 .medge, .aura, .fibres, .membrane { --o-fine: inherit; }
 .seed-mark { --o-meta: inherit; }
@@ -337,7 +337,7 @@ body[data-view=tree] {
   .paper-content { position: relative; z-index: 1; flex: none; width: 196px; }
   .mn-title { --full: var(--k-topic); }
   /* Generous where the title is the only way in. */
-  &:not(:has(> .fold)) .board-key { min-height: 44px; }
+  &:not(:has(> .fold, .waiting)) .board-key { min-height: 44px; }
 }
 .paper-head { position: relative; display: flex; align-items: center; gap: 2px; color: var(--text); .west > & { flex-direction: row-reverse; text-align: right; transform-origin: right center; } }
 .paper-content { min-width: 0; .board-key { display: block; width: 100%; } }
@@ -363,6 +363,26 @@ body[data-view=tree] {
 /* Where thread and silk meet. Nothing to see, but the light arrives here: a soft glow, not a ring. */
 .synapse { position: absolute; left: -5px; width: 10px; height: 10px; border-radius: 50%; .west & { left: auto; right: -5px; } }
 .ripple { position: absolute; inset: 0; border-radius: 50%; opacity: 0; pointer-events: none; background: radial-gradient(closest-side, var(--branch), transparent); }
+/* Open work stays clickable when the smaller captions fade away. */
+.mn-tasks {
+  position: absolute; z-index: 2; left: 32px; bottom: calc(-25px + 10px * var(--o-far));
+  display: flex; align-items: center; justify-content: center; gap: 5px; min-width: 46px; height: 26px; padding: 0 9px;
+  border-radius: 16px; background: var(--raised); box-shadow: var(--rest), var(--edge);
+  color: var(--tone-ink); font-size: 13px; font-weight: 650; font-variant-numeric: tabular-nums;
+  .west & { left: auto; right: 32px; }
+  &:is(:hover, :focus-visible) { color: var(--text); background: var(--accent-soft); }
+  @media (pointer: coarse) {
+    min-width: 52px; font-size: 16px;
+    &::after { content: ""; position: absolute; inset: -4px -7px; }
+  }
+}
+/* On a short, wide screen the full map leaves room beside the cards, but little between rows. */
+@media (pointer: coarse) and (orientation: landscape) {
+  .stage[data-focus=map]:not([data-framing=board]) .world[data-level=outline]:not(.portrait) {
+    .mn-tasks { left: calc(100% + 20px); top: 50%; bottom: auto; translate: 0 -50%; scale: 2.5; transform-origin: left center; }
+    .west .mn-tasks { left: auto; right: calc(100% + 20px); transform-origin: right center; }
+  }
+}
 /* The number of twigs: exact, quiet, sewn into the far end of the card. */
 .mnode > .fold { position: absolute; z-index: 2; top: 50%; right: 0; display: grid; place-items: center; width: 38px; height: 44px; margin-top: -22px; border-radius: 22px; scale: calc(1 + .6 * var(--o-far)); transform-origin: right center; font: 600 15px/1 var(--board); font-variant-numeric: tabular-nums; color: var(--tone-ink); transition: color var(--d1), translate var(--d2) var(--spring);
   &:is(:hover, :focus-visible) { color: var(--text); }
@@ -499,6 +519,7 @@ body[data-view=tree] {
   .page-jump { width: auto; padding: 0 5px; font-variant-numeric: tabular-nums; }
   /* On a phone they stay in reach at the foot of the window. */
   &.mobile-pages { transform-origin: center; top: auto; bottom: 12px; font-size: 14px; color: var(--text); background: var(--dock); box-shadow: var(--shadow), var(--edge); --tone-ink: var(--violet); button { min-width: 40px; height: 36px; }
+    @media (orientation: landscape) and (min-width: 640px) { left: auto; right: 12px; transform: none; }
     .stage:not([data-focus=map]) &, .stage[data-framing=board] &, .stage[data-at-limit=true]:not([data-framing=map]):has(.area:not(.map-area)) & { display: none; }
     .stage[data-room] & { visibility: hidden; } }
 }
@@ -517,7 +538,9 @@ body[data-view=tree] {
     &[aria-pressed=true]::before { clip-path: inset(0 round 20px); }
   }
   @media (max-width: 520px), (max-height: 520px) { bottom: 7px; padding: 3px; button { gap: 5px; padding: 0 10px; font-size: 12px; } }
-  .stage:has(.mobile-pages)[data-focus=map]:not([data-framing=board]) > & { top: 8px; bottom: auto; }
+  @media (orientation: portrait), (width < 640px) {
+    .stage:has(.mobile-pages)[data-focus=map]:not([data-framing=board]) > & { top: 8px; bottom: auto; }
+  }
 }
 
 /* ── Into a topic and back out ─────────────────────────── */

@@ -88,7 +88,7 @@ export function catalogue(db, project) {
   return { byId, tasks, topics, inbox, folders, assignments, dirs, membership, parents, destination, proposed, usable, matchTask };
 }
 
-export const invalidPlan = () => { throw new UserError("Die Zuordnung ist nicht mehr möglich. Bitte den Eingang erneut prüfen.", 409); };
+export const invalidPlan = () => { throw new UserError("Die Zuordnung ist nicht mehr möglich. Bitte die Aufgaben erneut prüfen.", 409); };
 
 /** Count a shared folder only once. File the bounded model response first
  * so a deep tree can only postpone local work, never another paid request. */

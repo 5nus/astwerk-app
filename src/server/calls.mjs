@@ -3,14 +3,17 @@
 // only where that says so; what it changes is marked for review and carries
 // its name. The person at the board needs none of this (board-api.mjs).
 import { now } from "./database.mjs";
+import { settleFolder, understood } from "./former-kinds.mjs";
 import { problemsOf } from "./schema.mjs";
-import { UserError, checkItem, operational } from "./errors.mjs";
+import { UserError, checkItem, missing, operational } from "./errors.mjs";
 import { fileRoots } from "./file-input.mjs";
 import { item as itemOf } from "./items.mjs";
 import { projects, trashedProjects } from "./projects.mjs";
 import { receiptFor } from "./receipts.mjs";
 import { recordEvents, safe } from "./timeline.mjs";
-import { isObject } from "./values.mjs";
+import { checkDescriptions } from "./descriptions.mjs";
+import { completionChecks, visionCheck } from "./vision-check.mjs";
+import { isObject, quoted } from "./values.mjs";
 
 const denied = (message) => new UserError(message, 403), on = (name) => process.env[name] === "on";
 /** Rights whoever runs Astwerk grants beyond single projects. */
@@ -38,24 +41,27 @@ function visibleProjects(c, trashed = false) {
 /** id → name of the projects the caller may read. Unlike `visibleProjects` it counts no entries and leaves no trace. */
 export const readableProjects = (c) => new Map(c.db.all(`SELECT id, name FROM projects WHERE trashed_at IS NULL AND ai_access <> 'none' ${within(c)}`).map(({ id, name }) => [id, name]));
 
+const spoken = (name) => name.trim().replace(/^(?:projekt|project)\s+/i, "").toLowerCase();
 function resolveProject(c, value, write, trashed) {
   const { db } = c;
   if (c.reviewProject && (value !== c.reviewProject || !db.get(`SELECT 1 FROM projects p JOIN project_reviews r ON r.project_id = p.id WHERE p.id = ? AND p.trashed_at IS NULL AND p.archived_at IS NULL AND p.ai_access = 'write'
     AND (json_extract(r.state, '$.policy.trigger') <> 'off' OR json_extract(r.state, '$.assistant.relay') = 1)`, value))) throw denied("Autonomer Abgleich gesperrt.");
-  const rows = db.all(`SELECT id, name, ai_access AS access, archived_at AS archived FROM projects WHERE trashed_at IS ${trashed ? "NOT NULL" : "NULL"} AND ai_access <> 'none' ${within(c)} AND ${typeof value === "string" ? "name" : "id"} = ?1`, value);
-  let found = rows;
+  const known = db.all(`SELECT id, name, ai_access AS access, archived_at AS archived FROM projects WHERE trashed_at IS ${trashed ? "NOT NULL" : "NULL"} AND ai_access <> 'none' ${within(c)}`);
+  let found = known.filter(({ id, name }) => (typeof value === "string" ? name : id) === value);
+  // Somebody asks for "the project Radverleih", and an app passes just that.
+  if (!found.length && typeof value === "string") found = known.filter(({ name }) => spoken(name) === spoken(value));
   // A name shared with archived projects means the one in use.
   if (found.length > 1) found = found.filter(({ archived }) => !archived);
-  if (found.length !== 1) throw denied(`Projekt „${value}“ nicht gefunden (list_projects zeigt alle freigegebenen)`);
+  if (found.length !== 1) throw denied(`Projekt ${quoted(String(value))} nicht gefunden (list_projects zeigt alle freigegebenen)`);
   const [{ id, name, access, archived }] = found, frozen = archived && !trashed;
   if (write && (frozen || access !== "write" || !c.writes))
-    throw denied(frozen ? `Projekt „${name}“ ist archiviert und für KI-Anwendungen nur lesbar. Aus dem Archiv holt es der Mensch in Astwerk.` : `Projekt „${name}“ ist für KI-Anwendungen nur lesbar`);
+    throw denied(frozen ? `Projekt ${quoted(name)} ist archiviert und für KI-Anwendungen nur lesbar. Aus dem Archiv holt es der Mensch in Astwerk.` : `Projekt ${quoted(name)} ist für KI-Anwendungen nur lesbar`);
   return id;
 }
 function resolveItem(c, id, write) {
   const found = itemOf(c.db, id);
   // An entry of a closed project is answered like a missing one.
-  if (!readableProjects(c).has(found.project)) throw new UserError(`Eintrag #${id} nicht gefunden`, 404, "PERMISSION_DENIED");
+  if (!readableProjects(c).has(found.project)) throw missing(`Eintrag #${id} nicht gefunden`);
   resolveProject(c, found.project, write);
   return found;
 }
@@ -65,6 +71,7 @@ function resolveItem(c, id, write) {
 const VERSIONS = { history_compare: ["from", "to"], history_changes: ["from_version", "to_version"], history_snapshot: ["version"] };
 /** The checks of a caller, noting for the record which projects and entries they let through. */
 function tracked(c, operation, input, { actor, client }) {
+  const direct = new Set();
   const { name } = operation, versions = VERSIONS[name] ?? (name === "project_context" && input.view === "vision" ? ["version"] : []), stated = (field) => safe(input[field]);
   const audit = {
     actor: safe(actor), client: safe(client), identity: c.identity, operation: name, channel: "mcp", reads: !!operation.read,
@@ -82,14 +89,16 @@ function tracked(c, operation, input, { actor, client }) {
     return id;
   };
   return {
-    audit, track,
-    project(value, write = false, trashed = false) {
+    audit, track, direct,
+    project(value, write = false, trashed = false, explicit = true) {
       const id = resolveProject(c, value, write, trashed);
+      if (!trashed && explicit) direct.add(id);
       if (write) audit.writes.add(id);
       return track(id);
     },
     item(id, write = false) {
       const found = resolveItem(c, id, write);
+      direct.add(found.project);
       if (write) audit.writes.add(found.project);
       track(found.project, [found.id]);
       return found;
@@ -102,9 +111,8 @@ function tracked(c, operation, input, { actor, client }) {
   };
 }
 /** A refused call is filed under the project it was meant for, if the caller may know that one. */
-function meant(call, name, { project, operation, op, id, from, ids }) {
+function meant(call, name, { project, operation, id, from, ids }) {
   const attempt = (check) => { try { check(); } catch (error) { if (!(error instanceof UserError)) throw error; } };
-  if (name === "list_templates" || (name === "manage_templates" && op === "rename")) return; // the number of a template
   if (typeof project === "string" || Number.isSafeInteger(project)) {
     const trashed = name === "manage_project" && ["restore", "purge"].includes(operation);
     if (!trashed || call.trash) attempt(() => call.project(project, false, trashed));
@@ -181,21 +189,33 @@ async function readSnapshot(call, operation, args, generation) {
 
 /**
  * Runs an operation for a caller. `actor` is who did it as the activity shows
- * it, `changes` collects what was stored. An operation gets `call.write`, the
- * transaction that records the call. Synchronous reads use a separate snapshot.
+ * it, `changes` collects what was stored, `about` the projects the call itself
+ * named and those it wrote to. `onProject` hears of the former as well.
+ * An operation gets `call.write`, the transaction that records the call.
+ * Synchronous reads use a separate snapshot.
  */
-export async function invoke(c, operation, input, { actor, client = null, changes = { created: [], updated: [] } } = {}) {
+export async function invoke(c, operation, input, { actor, client = null, onProject, changes = { created: [], updated: [] }, about = {} } = {}) {
   const { name } = operation, { db } = c;
   if (!offered(c, operation)) throw denied(`${name} ist für diese Verbindung nicht freigegeben.`);
   if (!isObject(input)) throw new UserError("Objekt als Eingabe erwartet");
-  const call = { ...c, ...tracked(c, operation, input, { actor, client }), actor, changes, keyed: input.request_id !== undefined }, { audit } = call, { purpose, reason, request_id, model, instance_id, work_id, ...args } = input;
+  settleFolder(db);
+  const call = { ...c, visionCheck: input.vision_check, ...tracked(c, operation, input, { actor, client }), actor, changes, keyed: input.request_id !== undefined }, { audit } = call;
   // A file import can wait before acquiring the writer lock. Grants live
   // outside SQLite and can also change while a large transaction is recorded.
   const generation = db.generation();
+  Object.assign(about, { read: call.direct, written: audit.writes });
   const checkGrant = () => {
     if (c.grantChanged?.()) throw denied("Die Zugriffsrechte haben sich geändert. Bitte erneut verbinden.");
   };
-  if (c.grantChanged) audit.beforeCommit = checkGrant;
+  // Keep the scope of first access narrow. Listings, indirect references,
+  // failed calls and review-only probes must not deliver project policy.
+  if (c.grantChanged || onProject) audit.beforeCommit = () => {
+    if (onProject && !c.reviewProject) for (const id of call.direct) {
+      const row = db.get("SELECT remote_key FROM projects WHERE id = ? AND trashed_at IS NULL AND ai_access <> 'none'", id);
+      if (row && audit.keys.get(id) === row.remote_key) onProject(id);
+    }
+    checkGrant();
+  };
   let receipt = null, stored = false;
   call.write = (run) => {
     const result = db.write(() => {
@@ -217,8 +237,16 @@ export async function invoke(c, operation, input, { actor, client = null, change
   };
   try {
     checkGrant();
+    input = understood(name, input);
+    const { purpose, reason, request_id, model, instance_id, work_id, vision_check, ...args } = input;
+    if (!operation.read) audit.beforeEvents = projects => {
+      checkDescriptions(name, projects, changes.updated);
+      completionChecks(call, name, args, projects);
+    };
     if ([purpose, reason, model, instance_id, work_id].some((value) => value !== undefined && (typeof value !== "string" || value.length > 200))) throw new UserError("Ungültige Zugriffsmetadaten");
     if (name === "update_vision" && args.confirmed !== true) throw new UserError("Strategische Änderung ausdrücklich bestätigen.", 400, "CONFIRMATION_REQUIRED");
+    const wrong = vision_check !== undefined && (operation.read ? "gehört nur zu Werkzeugen, die etwas ändern" : problemsOf(visionCheck, vision_check));
+    if (wrong) throw new UserError(`Ungültiger vision_check: ${wrong}. ${visionCheck.description}`);
     if (operation.input) checkInput(call, operation, args);
     checkHistory(c, operation, args);
     if (c.reviewProject && request_id !== undefined) throw new UserError("Für autonome Läufe nur run verwenden.");
@@ -236,7 +264,7 @@ export async function invoke(c, operation, input, { actor, client = null, change
     if (!stored && failure.code !== "TEMPORARY_FAILURE") db.write(() => {
       if (db.generation() !== generation) return;
       seen(db, actor);
-      if (!audit.targets.size) meant(call, name, args);
+      if (!audit.targets.size) meant(call, name, input);
       recordEvents(db, new Map(), audit, failure);
     });
     throw failure;

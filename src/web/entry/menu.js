@@ -34,7 +34,6 @@ export async function itemMenu(anchor, which) {
   popMenu(anchor, [
     entry(t("Open"), "edit", "open", !open), entry(open ? t("Keep alongside") : t("Open alongside"), "columns", "open-beside", !isTopic(i) && splitView.matches),
     entry(isPinned(id) ? t("Unpin") : t("Pin"), "pin", "pin"), entry(t("Links …"), "source", "manage-links"), entry(t("Fields…"), "panel", "fields"),
-    entry(t("Save as template…"), "copy", "template-save-document", kind === "document"),
     // A file can be cited once it has its data; sources offer this in the sheet itself.
     entry(t("Source details…"), "document", "src-edit", !!file && !sources.hasSourcePanel(i)),
     entry(t("Version history"), "back", "versions"), entry(t("Assign topics…"), "topic", "task-topics", kind === "task"), entry(t("Move …"), "move", "item-move"),

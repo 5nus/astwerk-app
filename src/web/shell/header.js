@@ -92,7 +92,7 @@ Object.assign(ACTIONS, {
       unreviewed && entry(`${t("Unreviewed changes")} · ${unreviewed}`, "check", "incoming"),
       entry(t("Save temporarily…"), "clock", "temp-add"), entry(t("Scratchpad"), "note", "scratchpad"), entry(t("Source overview…"), "source", "sources-overview"),
       entry(t("Help"), "question", "help"), entry(t("Import files or text …"), "upload", "capture"), entry(t("Create document…"), "document", "compose"),
-      entry(t("Learn"), "sparkle", "learn"), entry(t("Save as template…"), "copy", "template-save-project"), entry(t("Check for duplicates…"), "search", "duplicates"), "-",
+      entry(t("Learn"), "sparkle", "learn"), entry(t("Check for duplicates…"), "search", "duplicates"), "-",
       entry(t("Rename"), "edit", "rename-project"), entry(t("Export"), "download", "export-project"), entry(t("Markdown folder (ZIP)"), "download", "export-markdown"),
       integrations && entry(t("AI access and integrations"), "plug", "page", { data: { page: "integrations" } }), "-",
       S.data.project.archived ? entry(t("Restore from archive"), "archive", "unarchive-project") : entry(tc("feature", "Archive"), "archive", "archive-project"),

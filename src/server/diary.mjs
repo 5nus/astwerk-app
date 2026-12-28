@@ -3,6 +3,7 @@
 // holds the last event it covers, so the diary knows where to go on.
 import { randomUUID } from "node:crypto";
 import { UserError, conflict, missing } from "./errors.mjs";
+import { previewOf } from "./change-preview.mjs";
 import { parseTime } from "./history.mjs";
 import { descendants } from "./items.mjs";
 import { timeZoneOf } from "./temporary.mjs";
@@ -35,15 +36,12 @@ export function recordOutcome(c, { project: value, ...note }) {
     AND (kind IN ('source','document','note') OR file IS NOT NULL OR bibliography IS NOT NULL)`, source)) throw new UserError("Quelle, Datei oder Notiz im Projekt nicht gefunden.");
   c.track(project, [...note.items ?? [], ...note.sources ?? []]);
   c.audit.outcomeNote = note;
-  return { recorded: true, stage: note.stage };
+  return { recorded: true };
 }
 
 export function diaryStatus(db, project) {
   const zone = timeZoneOf(db, project);
-  const questions = db.all(`SELECT e.id, json_extract(e.data, '$.outcomeNote') AS note FROM history_events e WHERE e.project_id = ? AND e.operation = 'record_project_outcome'
-    AND json_extract(e.data, '$.outcomeNote.kind') IN ('question','blocker') AND NOT EXISTS (SELECT 1 FROM history_events later WHERE later.project_id = e.project_id
-      AND json_extract(later.data, '$.outcomeNote.revises') = +e.id) ORDER BY e.id DESC LIMIT 50`, project).map(({ id, note }) => ({ id, ...JSON.parse(note) }));
-  return { zone, today: calendar(zone).format(new Date()), questions, pending: db.get(`SELECT count(*) AS n FROM history_events e WHERE ${PENDING}`, project, covered(db, project)).n,
+  return { zone, today: calendar(zone).format(new Date()), pending: db.get(`SELECT count(*) AS n FROM history_events e WHERE ${PENDING}`, project, covered(db, project)).n,
     updated: db.get("SELECT max(at) AS at FROM journal_editions WHERE project_id = ?", project).at };
 }
 export const listEditions = (db, project) => db.all("SELECT day, entry, max(revision) AS revision FROM journal_editions WHERE project_id = ? GROUP BY day, entry ORDER BY day DESC, max(at) DESC, max(rowid) DESC", project);
@@ -54,13 +52,12 @@ export function readEdition(db, project, day, entry, revision = null) {
 }
 
 /** One event with what it changed, as evidence for whoever writes. `only` narrows the changes: { sql, values }. */
-function evidence(db, project, { id, at, version, operation, data }, only = { sql: "", values: [] }) {
+function evidence(db, project, { id, at, version, operation, data }, only = { sql: "", values: [] }, decorate) {
   const { actor, purpose, reason, outcomeNote, items, contentChanged, logId } = JSON.parse(data);
-  const changes = !contentChanged || !version ? [] : db.all(`SELECT c.op, c.item_id, c.kind, c.title, c.fields, c.detail, json_extract(o.json, '$.status') AS status, json_extract(o.json, '$.fileName') AS file,
-    json_extract(o.json, '$.certainty') AS certainty, json_extract(o.json, '$.successor') AS successor,
+  const changes = !contentChanged || !version ? [] : db.all(`SELECT c.op, c.item_id, c.kind, c.title, c.fields, c.detail, c.before_object, c.after_object, json_extract(o.json, '$.status') AS status, json_extract(o.json, '$.fileName') AS file,
     CASE WHEN instr(c.fields, '"body"') THEN substr(json_extract(b.json, '$.body'), 1, 400) END AS previousExcerpt, substr(json_extract(o.json, '$.body'), 1, 400) AS excerpt
     FROM history_changes c LEFT JOIN history_objects o ON o.project_id = c.project_id AND o.id = c.after_object LEFT JOIN history_objects b ON b.project_id = c.project_id AND b.id = c.before_object
-    WHERE c.project_id = ? AND c.version = ? ${only.sql} ORDER BY c.id LIMIT ?`, project, version, ...only.values, EVENTS + 1);
+    WHERE c.project_id = ? AND c.version = ? ${only.sql} ORDER BY c.id LIMIT ? OFFSET ?`, project, version, ...only.values, EVENTS + 1, only.offset ?? 0);
   return {
     legacy: logId ? db.get("SELECT summary FROM history_log WHERE project_id = ? AND id = ?", project, logId)?.summary : undefined,
     visionAtVersion: changes.some(({ op }) => op === "vision") ? db.get("SELECT json_extract(manifest, '$.project.vision') AS vision FROM history_versions WHERE project_id = ? AND version = ?", project, version)?.vision : undefined,
@@ -70,27 +67,35 @@ function evidence(db, project, { id, at, version, operation, data }, only = { sq
       JOIN history_objects o ON o.project_id = v.project_id AND o.id = json_extract(m.value, '$[1]') WHERE v.project_id = ? AND v.version = ? AND json_extract(m.value, '$[0]') IN (SELECT value FROM json_each(?))`,
     project, version, JSON.stringify(outcomeNote.sources)) : undefined,
     previousOutcome: outcomeNote?.revises ? JSON.parse(db.get("SELECT json_extract(data, '$.outcomeNote') AS note FROM history_events WHERE project_id = ? AND id = ?", project, outcomeNote.revises)?.note ?? "null") : undefined,
-    items, changes: changes.slice(0, EVENTS).map((change) => ({ ...change, fields: JSON.parse(change.fields), detail: JSON.parse(change.detail) })),
+    items, changes: changes.slice(0, EVENTS).map(({ before_object, after_object, ...change }) => {
+      const fields = JSON.parse(change.fields);
+      const result = { ...change, fields, detail: JSON.parse(change.detail) };
+      decorate?.(() => Object.assign(result, previewOf(db, project, before_object, after_object, fields)));
+      return result;
+    }),
     ...(changes.length > EVENTS && { more: "history_changes", from_version: version, to_version: version, offset: EVENTS }), limited: !outcomeNote?.rationale && !reason,
   };
 }
 
 /** The oldest day the diary does not cover yet. `through` limits it to what the writer has read, even if more happened since. */
-export function openDay(db, project, through = Number.MAX_SAFE_INTEGER) {
+export function openDay(db, project, through = Number.MAX_SAFE_INTEGER, previews = false) {
   const after = covered(db, project), zone = timeZoneOf(db, project), dayOf = ({ at }) => calendar(zone).format(new Date(at));
   const rows = db.all(`SELECT e.* FROM history_events e WHERE ${PENDING} AND e.id <= ? ORDER BY e.id LIMIT ?`, project, after, through, EVENTS + 1);
   if (!rows.length) return { after, events: [] };
-  const day = dayOf(rows[0]), events = [];
+  const day = dayOf(rows[0]), events = [], later = [];
   let size = 0;
   for (const row of rows.slice(0, EVENTS)) {
     if (dayOf(row) !== day) break;
-    const event = evidence(db, project, row);
+    const event = evidence(db, project, row, undefined, previews ? add => later.push(add) : null);
     size += JSON.stringify(event).length;
     if (size > SIZE && events.length) break;
     events.push(event);
   }
   const current = readEdition(db, project, day, "daily"), last = events.at(-1).id, { remote_key: key, name, vision } = db.get("SELECT remote_key, name, vision FROM projects WHERE id = ?", project);
-  return { after, through: last, day, zone, batch: sha(JSON.stringify([key, zone, after, day, current?.stamp, events])), name, currentVision: vision, events, current,
+  // The board's extra display text must never change which events a save confirms.
+  const batch = sha(JSON.stringify([key, zone, after, day, current?.stamp, events]));
+  for (const add of later) add();
+  return { after, through: last, day, zone, batch, name, currentVision: vision, events, current,
     more: !!db.get(`SELECT 1 FROM history_events e WHERE ${PENDING} LIMIT 1`, project, last) };
 }
 
@@ -137,12 +142,17 @@ export function editDiary(c, { project: value, zone, previous, day, entry, stamp
 
 // ── How something developed ─────────────────────────────────
 
-const CATEGORY = { knowledge: "c.kind IN ('finding','decision')", work: "c.kind IN ('question','task')",
-  relations: `c.op IN ('linked','unlinked') OR instr(c.fields, '"successor"') OR json_extract(c.detail, '$.successorTitle') IS NOT NULL` };
+// The history still names the former kinds.
+const CATEGORY = { knowledge: "c.kind IN ('note','document','source','finding','decision')", work: "c.kind IN ('task','question')", relations: "c.op IN ('linked','unlinked')" };
 /** The same evidence for reading, newest first, also of days the diary covers. `within` means the branch as it is today. */
-export function development(db, project, { within, since, until, category, before }) {
+export function development(db, project, { within, since, until, category, before, event: selected, offset }, previews = false) {
   const where = ["e.project_id = ? AND e.changed = 1 AND e.outcome = 'ok' AND e.id < ?", TOLD], values = [project, before ?? Number.MAX_SAFE_INTEGER], add = (sql, ...given) => { where.push(sql); values.push(...given); };
   const from = parseTime(since, "since"), to = parseTime(until, "until"), only = { sql: "", values: [] };
+  if (selected || offset) {
+    if (!previews || !selected || !offset) throw new UserError("Ereignis und Versatz zusammen angeben.");
+    add("e.id = ?", selected);
+    only.offset = offset;
+  }
   if (from && to && from >= to) throw new UserError("Der Beginn muss vor dem Ende liegen.");
   if (from) add("e.at >= ?", from);
   if (to) add("e.at < ?", to);
@@ -150,9 +160,8 @@ export function development(db, project, { within, since, until, category, befor
     if (!db.get("SELECT 1 FROM items WHERE project_id = ? AND id = ? AND deleted IS NULL", project, within)) throw missing("Eintrag im Projekt nicht gefunden.");
     const scope = JSON.stringify([within, ...descendants(db, within)]), inside = "IN (SELECT value FROM json_each(?))";
     add(`EXISTS (SELECT 1 FROM history_targets t WHERE t.event = e.id AND t.item ${inside})`, scope);
-    only.sql = `AND (c.item_id ${inside} OR (c.op IN ('linked','unlinked') AND json_extract(c.detail, '$.to') ${inside})
-      OR json_extract(c.detail, '$.successor.to') ${inside} OR json_extract(c.detail, '$.successor.from') ${inside})`;
-    only.values.push(scope, scope, scope, scope);
+    only.sql = `AND (c.item_id ${inside} OR (c.op IN ('linked','unlinked') AND json_extract(c.detail, '$.to') ${inside}))`;
+    only.values.push(scope, scope);
   }
   if (category === "outcomes") add("json_extract(e.data, '$.outcomeNote') IS NOT NULL");
   else if (category) {
@@ -169,8 +178,16 @@ export function development(db, project, { within, since, until, category, befor
   const rows = db.all(`SELECT e.* FROM history_events e WHERE ${where.join(" AND ")} ORDER BY e.id DESC LIMIT 26`, ...values), zone = timeZoneOf(db, project), events = [];
   let size = 0;
   for (const row of rows.slice(0, 25)) {
-    const event = evidence(db, project, row, only);
-    if (event.more && only.sql) event.offset = 0; // that list is not filtered
+    const event = evidence(db, project, row, only, previews ? add => add() : null);
+    if (event.more && previews) {
+      // Include the complete, filtered tally without reading more texts.
+      event.offset = (only.offset ?? 0) + event.changes.length;
+      if (!selected) {
+        const counts = db.all(`SELECT c.op, count(*) AS n FROM history_changes c
+          WHERE c.project_id = ? AND c.version = ? ${only.sql} GROUP BY c.op`, project, event.version, ...only.values);
+        event.totals = Object.fromEntries(counts.map(({ op, n }) => [op, n]));
+      }
+    } else if (event.more && only.sql) event.offset = 0; // MCP history_changes is unfiltered
     size += JSON.stringify(event).length;
     if (events.length && size > 48_000) break;
     events.push({ ...event, day: calendar(zone).format(new Date(row.at)) });

@@ -2,17 +2,18 @@
 // changed since its last look in front. To find those changes Astwerk keeps
 // hashes and titles from that look, never the texts.
 import { hash } from "node:crypto";
-import { activity, vision } from "./activity.mjs";
+import { activity } from "./activity.mjs";
 import { blobSize } from "./blobs.mjs";
 import { board } from "./board.mjs";
 import { category } from "./file-types.mjs";
 import { MiB } from "./limits.mjs";
+import { currentVision } from "./guidance.mjs";
 import { readFile } from "./reader.mjs";
-import { skillCatalog, skillsOn } from "./skills.mjs";
+import { rulesOf } from "./work-rules.mjs";
 
 const BLOCK = 320, FILE = { bytes: 2 * MiB, ms: 4000, text: 32_000 };
 const digest = (value) => hash("sha256", JSON.stringify(value), "hex");
-const clip = (text, length) => (text?.length > length ? `${text.slice(0, length).toWellFormed()}…` : text);
+export const clip = (text, length) => (text?.length > length ? `${text.slice(0, length).toWellFormed()}…` : text);
 const blocksOf = (text) => (text.length > BLOCK ? Array.from({ length: Math.ceil(text.length / BLOCK) }, (_, at) => digest(text.slice(at * BLOCK, (at + 1) * BLOCK)).slice(0, 16)) : []);
 /** Where an excerpt has to start so that it shows what changed in a long text. */
 function changedAt(text, blocks, before, length) {
@@ -28,16 +29,17 @@ function changedAt(text, blocks, before, length) {
  * it follows the meaning, so positions, times and the mark for new entries do not count.
  */
 export const snapshot = (db, id) => db.read(() => {
-  const { project: { name }, items, links, activity: log, todos } = board(db, id), { vision: goal } = vision(db, id), entries = {};
+  const { project: { name }, items, links, activity: log, todos } = board(db, id), { vision: goal, vision_key } = currentVision(db, id), entries = {};
   const folders = todos.folders.toSorted((a, b) => a.id.localeCompare(b.id)), relations = links.map(({ from, to, relation }) => ({ from, to, relation })).sort((a, b) => a.from - b.from || a.to - b.to || a.relation.localeCompare(b.relation));
   for (const item of items) {
-    const { parent, kind, status, title, body, file, fileName, url, certainty } = item;
+    const { parent, kind, status, title, body, file, fileName, url } = item;
     item.groups = todos.assignments[item.id]?.toSorted();
-    entries[item.id] = { signature: digest([parent, kind, status, title, body, file, fileName, url, item.groups, ...(certainty ? [certainty] : [])]), chunks: blocksOf(body), title: clip(title, 100), status, parent };
+    entries[item.id] = { signature: digest([parent, kind, status, title, body, file, fileName, url, item.groups]), chunks: blocksOf(body), title: clip(title, 100), status, parent };
   }
-  const checkpoint = { name, vision: digest(goal), visionChunks: blocksOf(goal), folders: digest(folders), entries, links: relations };
+  const rules = rulesOf(db, id);
+  const checkpoint = { name, rules: rules.version, vision: digest(goal), visionChunks: blocksOf(goal), folders: digest(folders), entries, links: relations };
   checkpoint.hash = digest(checkpoint);
-  return { checkpoint, items, folders, vision: goal, journal: log.slice(0, 8).map(({ at, summary }) => ({ at, summary: clip(summary, 180) })),
+  return { checkpoint, items, folders, rules: rules.body, vision_key, vision: goal, journal: log.slice(0, 8).map(({ at, summary }) => ({ at, summary: clip(summary, 180) })),
     events: activity(db, id, { changed: true, limit: 10 }).events.map(({ at, operation, reason, purpose, changes }) => ({ at, operation, reason: clip(reason, 240), purpose: clip(purpose, 140), changes: changes?.slice(0, 4) })) };
 });
 
@@ -64,14 +66,13 @@ export function fill(space, rows, shape = (row) => row) {
   }
   return out;
 }
-export const describe = ({ id, parent, kind, title, status, certainty, body, groups, fileName, url }, offset, length) => ({
-  id, parent, kind, title: clip(title, 140), status, certainty, groups: groups?.slice(0, 4), fileName: clip(fileName, 100),
+export const describe = ({ id, parent, kind, title, status, body, groups, fileName, url }, offset, length) => ({
+  id, parent, kind, title: clip(title, 140), status, groups: groups?.slice(0, 4), fileName: clip(fileName, 100),
   // The host tells where a source comes from; a whole address may contain a key.
   host: URL.canParse(url) ? new URL(url).hostname : undefined,
   ...(length && body && { offset, length: body.length, excerpt: clip(body.slice(offset), length) }),
 });
 
-const advice = () => (skillsOn() ? ["astwerk-verification", "astwerk-tasks"].map((name) => clip(skillCatalog().skills.find((skill) => skill.name === name).body.trim(), 600)) : []);
 /** The excerpt itself: `before` is the checkpoint of the last look, `notes` are all earlier ones, also those thrown away. */
 export function excerpt({ checkpoint: now, items, folders, vision: goal, events, journal }, before, notes) {
   const old = before?.entries ?? {}, recent = items.toSorted((a, b) => b.updated.localeCompare(a.updated) || b.id - a.id), key = JSON.stringify;
@@ -81,7 +82,7 @@ export function excerpt({ checkpoint: now, items, folders, vision: goal, events,
   // What surrounds a change matters more than the rest.
   const near = new Set(changes.map(({ parent }) => parent));
   for (const link of [...links, ...removed]) if (link.added !== false || touched(link)) near.add(link.from).add(link.to);
-  const weight = ({ id, parent, kind }) => (near.has(id) || changed.has(parent) ? 2 : Number(["task", "topic", "decision"].includes(kind))), rank = (link) => (link.added ? 2 : Number(touched(link)));
+  const weight = ({ id, parent, kind }) => (near.has(id) || changed.has(parent) ? 2 : Number(["task", "topic"].includes(kind))), rank = (link) => (link.added ? 2 : Number(touched(link)));
   const visionOffset = changedAt(goal, now.visionChunks, before?.visionChunks, 1800), length = changes.length > 6 ? 420 : 1100;
   return {
     project: clip(now.name, 240), vision: clip(goal.slice(visionOffset), 1800), visionOffset, visionChanged: now.vision !== before?.vision,
@@ -90,7 +91,7 @@ export function excerpt({ checkpoint: now, items, folders, vision: goal, events,
     foldersChanged: before?.folders !== now.folders, folders: fill(700, folders),
     unchanged: fill(3200, recent.filter(({ id }) => !changed.has(id)).sort((a, b) => weight(b) - weight(a)), (item) => describe(item, 0, weight(item) ? 360 : 160)),
     activity: fill(1250, events), journal: fill(650, journal),
-    previousRemarksOnlyForAvoidingRepetition: fill(2200, notes.toSorted((a, b) => b.createdAt.localeCompare(a.createdAt)), ({ text, status, refs }) => ({ text, status, refs })), skillNotes: advice(),
+    previousRemarksOnlyForAvoidingRepetition: fill(2200, notes.toSorted((a, b) => b.createdAt.localeCompare(a.createdAt)), ({ text, status, refs }) => ({ text, status, refs })),
     delta: fill(5300, changes, (item) => {
       const { [item.id]: prior } = old;
       return { change: prior ? "updated" : "added", before: prior && { title: prior.title, parent: prior.parent, status: prior.status }, ...describe(item, changedAt(item.body, now.entries[item.id].chunks, prior?.chunks, length), length) };

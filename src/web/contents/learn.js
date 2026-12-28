@@ -64,7 +64,7 @@ export function render(view) {
       <div class="ln-go">${now ? html`<button type="button" class="btn primary" data-act="learn-start">${t("Study {cards}", { cards: cardLine(now) })}</button>`
         : cards.length > 0 && html`<p>${t("You’ve reviewed all cards due today.")}${soon && ` ${t("Next review on {date}.", { date: formatDate(soon, { day: "numeric", month: "long" }) })}`}</p>`}
         ${next && html`<button type="button" class="btn ln-next" data-key="next" data-act="learn-next" data-id="${next.id}">${S.open === next.id ? t("Mark as read and continue") : read ? rich("Read more: <span>{title}</span>", next) : rich("Start reading: <span>{title}</span>", next)}</button>`}</div></div>`}
-    ${!cards.length && html`<div class="ln-how"><p>${rich("<b>No cards yet.</b> Astwerk turns your text into cards. Use a line like <code>Term :: Definition</code>, a heading <code>### Question:…</code> with the answer below, or a project question marked as answered.")}</p>
+    ${!cards.length && html`<div class="ln-how"><p>${rich("<b>No cards yet.</b> Astwerk turns your text into cards. Use a line like <code>Term :: Definition</code>, a heading <code>### Question:…</code> with the answer below, or a note whose title asks and whose text answers.")}</p>
       <div class="row-btns"><button type="button" class="btn small" data-act="learn-order">${t("Ask an AI to write cards…")}</button><button type="button" class="btn small" data-act="learn-write">${t("Write your own cards…")}</button></div></div>`}
     ${parts.length ? parts.map(part(parts.filter(({ steps }) => steps.some((each) => each.cards.length)).length > 1)) : html`<div class="ct-empty">${icon("folder", 26)}<p>${t("Add some material to start learning.")}</p></div>`}</div>`);
 }

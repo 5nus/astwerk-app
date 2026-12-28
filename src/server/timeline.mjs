@@ -116,11 +116,6 @@ export function compareVersions(before, after, changed, { named, was, returned }
     } else changes.push({ op: returned(item, state) ? "restored" : "created", item: state, after: current[1] });
   }
   changes.push(...removed);
-  for (const change of changes) {
-    const { successor } = change.item ?? {};
-    if (!successor || !(change.op === "created" || change.op === "restored" || change.detail?.successor)) continue;
-    change.detail = { successor: { from: null, to: successor }, ...change.detail, successorTitle: named(successor)?.title ?? null };
-  }
   const linked = (op, [, from, to, relation]) => ({ op, itemId: from, kind: named(from)?.kind, title: named(from)?.title,
     detail: { from, to, toTitle: named(to)?.title ?? null, relation } });
   if (before?.links !== after.links) {
@@ -252,9 +247,9 @@ export function recordEvents(db, projects, audit, failure = null) {
     const items = new Set(audit?.targets.get(id));
     for (const { item } of info?.lines ?? []) if (item) items.add(item);
     for (const { item, itemId, op, detail } of changes)
-      for (const each of [item?.id, detail?.successor?.from, item?.successor, itemId, op.endsWith("linked") && detail.to]) if (each) items.add(each);
+      for (const each of [item?.id, itemId, op.endsWith("linked") && detail.to]) if (each) items.add(each);
     const noted = !failure && ids.size === 1 && !DIRECTORY.includes(audit?.operation);
-    const kept = failure ? {} : { outcomeNote: audit?.outcomeNote, review: audit?.review, journal: audit?.journal };
+    const kept = failure ? {} : { visionCheck: audit?.visionChecks?.get(id), outcomeNote: audit?.outcomeNote, review: audit?.review, journal: audit?.journal };
     const event = db.run("INSERT INTO history_events(project_id, at, operation, outcome, version, revision, changed, data) VALUES (?,?,?,?,?,?,?,?)",
       id, now(), audit?.operation ?? "board", failure ? "error" : audit?.preview ? "preview" : "ok",
       info ? info.version : db.get("SELECT max(version) AS n FROM history_versions WHERE project_id = ?", id).n, row.rev,
@@ -273,8 +268,6 @@ export function recordEvents(db, projects, audit, failure = null) {
 const eventChange = ({ op, item, itemId, kind, detail, fields }) => ({
   op, item: item?.id ?? itemId ?? null, kind: item?.kind ?? kind ?? null,
   ...(item && { parent: item.parent, statusAtEvent: item.status, fileName: item.fileName }),
-  ...(item?.certainty && { certaintyAtEvent: item.certainty }), ...(item?.successor && { successorAtEvent: item.successor }),
-  ...(detail?.certainty && { certainty: detail.certainty }), ...(detail?.successor && { successor: detail.successor }),
   ...(detail?.relation && { link: detail }), fields: fields ?? [], ...(detail?.status && { status: detail.status }),
 });
 
@@ -286,6 +279,7 @@ export function record(db, change) {
     change.newest.set(id, recordProject(db, id, info, change.started));
     queueChanges(db, id, info);
   }
+  change.audit?.beforeEvents?.(change.projects);
   recordEvents(db, change.projects, change.audit);
   change.audit?.afterRecord?.();
 }

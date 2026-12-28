@@ -1,12 +1,12 @@
 // What a branch offers to learn and what of it is due: the arithmetic beside learn.js.
-import { cardsOf } from "../../shared/learning.mjs";
+import { answers, cardsOf } from "../../shared/learning.mjs";
 
 const found = new WeakMap();
-/** The cards of an entry, and whether there is something to read: a link or a file counts without words, an answered question is a card only. */
+/** The cards of an entry, and whether there is something to read: a link or a file counts without words, and what is a card as a whole is no text besides. */
 function contentOf(entry) {
   if (!found.has(entry)) {
-    const { cards, rest } = cardsOf(entry);
-    found.set(entry, { cards, reads: !!(entry.file || entry.url || (rest && !(entry.kind === "question" && cards.length))) });
+    const { cards, rest } = cardsOf(entry), whole = answers(entry) && cards.length === 1 && cards[0].front === entry.title;
+    found.set(entry, { cards, reads: !!(entry.file || entry.url || (rest && !whole)) });
   }
   return found.get(entry);
 }

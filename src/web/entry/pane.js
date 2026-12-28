@@ -21,7 +21,7 @@ const writingIn = (el) => el.contains(document.activeElement) && document.active
 
 // ── Pieces of a sheet ───────────────────────────────────────
 
-const PLACEHOLDER = { source: msg("What is this source about? What matters about it?"), task: msg("Task details …"), question: msg("What is open? What do you know already?"), decision: msg("What was decided, and why?"), finding: msg("What did you find out?") };
+const PLACEHOLDER = { source: msg("What is this source about? What matters about it?"), task: msg("Task details …") };
 export const tool = (act, glyph, label, { title = label, size = 18, name = "", id, more } = {}) => html`<button type="button" class="btn ghost icon-only ${name}" data-act="${act}" ${id && html`data-id="${id}"`} ${more} title="${title}" aria-label="${label}">${icon(glyph, size)}</button>`;
 export const pinTool = ({ id }) => tool("pin", "pin", t("Pin"), { title: isPinned(id) ? t("Pinned – unpin") : t("Pin"), size: 17, name: "ed-pin", id, more: html`aria-pressed="${isPinned(id)}"` });
 export const kindSign = (i, size) => html`<span class="ed-kind k-${i.kind}"><span class="kicon">${icon(kindIcon(i), size)}</span>${kindName(i)}</span>`;
@@ -53,7 +53,7 @@ export function addressField({ p }, i) {
 export function textFields({ p, writing }, i) {
   const reading = !writing && has(i.body);
   return html`${reading && html`<div id="${p}-doc" class="ed-doc md" tabindex="0" role="article" ${publicView ? html`aria-label="${i.title}"` : html`aria-label="${t("Text, click or press E to edit")}" title="${t("Click or press E to edit")}"`}></div>`}
-    <textarea id="${p}-body" class="ed-body" aria-label="Text (Markdown)" placeholder="${i.file ? t("Description …") : t(PLACEHOLDER[i.kind] ?? msg("Start writing …"))}" ${reading && "hidden"} ${publicView && "readonly"}></textarea>`;
+    <textarea id="${p}-body" class="ed-body" aria-label="Text (Markdown)" placeholder="${i.file ? t("Notes about the file …") : t(PLACEHOLDER[i.kind] ?? msg("Start writing …"))}" ${reading && "hidden"} ${publicView && "readonly"}></textarea>`;
 }
 /** The text as it is read. A first heading that only repeats the title says nothing new; `foot` says that a list below the text shows what it rests on. */
 function formatted(i, foot) {

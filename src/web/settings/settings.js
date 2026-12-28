@@ -1,6 +1,6 @@
 // Preferences belong to the browser. The rest describes this installation.
-import { $, $$, ACTIONS, LANGUAGES, S, account, allProjects, api, desktop, downloadUrl, draw, guard, html, icon, language, lightChoice, loading, motionChoice, setLanguage, setLights, setMotion, stored, t, tc, toast } from "../core.js";
-import { importFolder, importProject, part } from "../parts.js";
+import { $, $$, ACTIONS, LANGUAGES, S, account, allProjects, api, ask, desktop, download as saveFile, downloadUrl, draw, guard, html, icon, language, lightChoice, loading, motionChoice, setLanguage, setLights, setMotion, stored, t, tc, toast } from "../core.js";
+import { importFolder, importProject } from "../parts.js";
 import { bookmarklet } from "../shell/handed.js";
 import { installControls } from "../shell/install.js";
 import { aboutSection } from "./about.js";
@@ -43,6 +43,15 @@ function exchange(info, saved) {
     <p class="set-note">${t("Astwerk saves a version of the project after every change. The version history contains all versions as JSON with a change index (without file contents and without the scratchpad).")}</p>`);
 }
 
+// Only people with saved copies from older versions see this recovery path.
+function legacyCopies(list) {
+  if (!list) return html`<p role="alert">${t("Couldn’t load saved copies.")} <button class="link" data-act="page" data-page="settings">${t("Try again")}</button></p>`;
+  if (!list.length) return "";
+  return card("legacy-copies", t("Saved copies from older versions"), "download", html`<div class="data-rows">${list.map(({ id, name, revision, kind }) =>
+    html`<div class="data-row"><span><b>${name}</b><small>${kind === "document" ? t("Document") : t("Project")}</small></span>
+      <span class="row-btns"><button class="btn small" data-act="legacy-export" data-id="${id}">${t("Download JSON")}</button>
+        <button class="btn small danger" data-act="legacy-delete" data-id="${id}" data-revision="${revision}" data-name="${name}">${t("Delete")}</button></span></div>`)}</div>`);
+}
 const clip = () => card("clipper", t("Save web pages"), "external", html`<p class="set-lead">${t("Drag the button to your bookmarks bar. Click it to send the current address, title and selected text to Astwerk. You can review everything before saving.")}</p>
   <div class="row-btns"><a class="btn" id="clip-mark" href="${bookmarklet(location.origin)}" draggable="true">${t("Save in Astwerk")}</a></div>
   <p class="set-note">${t("After you install Astwerk on Android, it appears in the Share menu.")}</p>`);
@@ -53,8 +62,8 @@ export async function render(view) {
   if (S.view === "integrations") return renderConnections(view);
   if (S.view !== "settings") return collection(view, S.view === "trash");
   if (!$(".preferences", view)) draw(view, loading());
-  const [info, saved, templates, module, updates, about] = await Promise.all([
-    api("GET", "/api/info").catch(() => ({})), !account && backups(), api("GET", "/api/templates").catch(() => null), part("templates"), !account && updatesSection(), !account && aboutSection(),
+  const [info, saved, templates, updates, about] = await Promise.all([
+    api("GET", "/api/info").catch(() => ({})), !account && backups(), api("GET", "/api/templates").catch(() => null), !account && updatesSection(), !account && aboutSection(),
   ]);
   if (request !== ticket || S.view !== "settings") return;
   draw(view, html`<div class="settings preferences"><header class="page-head"><h1>${t("Settings")}</h1>
@@ -62,7 +71,7 @@ export async function render(view) {
     <nav class="set-index" aria-label="${t("Settings")}"><button class="link" data-act="settings-section" data-target="export">${t("Export and import")}</button>
       ${about && html`<button class="link" data-act="settings-section" data-target="about">${t("About Astwerk")}</button>`}<button class="link" data-act="help">${t("Help")}</button></nav></header>
     ${appearance()}${updates}${exchange(info, saved)}${!desktop && card("install", t("Astwerk as an app"), "dashboard", installControls())}
-    ${templates ? module.templatesCard(templates) : card("templates", t("Templates"), "copy", html`<p role="alert">${t("Couldn’t load templates.")} <button class="link" data-act="page" data-page="settings">${t("Try again")}</button></p>`)}
+    ${legacyCopies(templates)}
     ${!desktop && clip()}${about}</div>`);
   for (const [key, read] of [["vault", importFolder], ["project", importProject]]) {
     const field = $(`#import-${key}`, view);
@@ -81,6 +90,15 @@ const select = apply => el => {
   }
 };
 Object.assign(ACTIONS, {
+  "legacy-export": guard(async ({ dataset: { id } }) => {
+    const data = await api("GET", `/api/templates/${id}`);
+    saveFile(`Astwerk-${id}.json`, JSON.stringify(data, null, 2), "application/json");
+  }),
+  "legacy-delete": guard(async ({ dataset: { id, revision, name } }) => {
+    if (!await ask(t("Delete saved copy?"), html`<p>${t("“{name}” is deleted permanently. Projects and documents created from it stay as they are.", { name })}</p>`, t("Delete"), { danger: true })) return;
+    try { await api("DELETE", `/api/templates/${id}?expected_revision=${revision}`); }
+    finally { if (S.view === "settings") await render($("#view")); }
+  }),
   "set-language": guard(el => setLanguage(el.dataset.choice)),
   "set-motion": select(setMotion), "set-lights": select(setLights),
   "set-theme": select(choice => { stored.set("astwerk:theme", choice); document.dispatchEvent(new Event("astwerk:theme")); }),

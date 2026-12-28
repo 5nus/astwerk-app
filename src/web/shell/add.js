@@ -1,35 +1,28 @@
 // Everything that adds something: a new entry or project, files and copied text
 // that already exist, and whole projects from a file.
 import { $, ACTIONS, FILE_MIB, PROJECT_MIB, S, projectLabel, ZIP_MIB, todoSaver, actions, allProjects, api, ask, create, quickAdd, createOnce, creation, generation, draw, fill, go, guard, html, icon, insertItem, isTopic, item, jsonFile, kindLabel, msg, openDialog, popMenu, reload, rich, saveAndReload, scoped, serverText, stored, sync, t, tc, tn, toast, topicOptions, uploadOnce } from "../core.js";
-import { addEntries, addOwnTemplates, createTask, here, hintSimilar, openItem, showInTree, taskChoices } from "../parts.js";
+import { addEntries, createTask, here, hintSimilar, openItem, showInTree, taskChoices } from "../parts.js";
 import { answerFrom } from "../core/paste.js";
+import { missingDescription } from "../../shared/descriptions.mjs";
+import { reviewDescriptions } from "./areas.js";
 import { contextTopic } from "./input.js";
 
 const MIB = 1024 * 1024;
 /** The place a button names: a topic, null for the project itself, or what applies without one. */
 const parentOf = ({ dataset: { parent } }, otherwise) => (parent === undefined ? otherwise : Number(parent) || null);
-/** One of the person's own templates stands in a list of templates as "own:ID". */
-const ownTemplate = (value) => (value.startsWith("own:") ? Number(value.slice(4)) : undefined);
-
 // ── New entries ─────────────────────────────────────────────
 
 const NEW = [["note", msg("Thoughts, ideas, minutes")], ["source", msg("Article, web page, post")], ["task", msg("For the to-do list")], ["topic", msg("A new area on the mind map")],
-  ["document", msg("A longer piece of writing")], ["finding", msg("Finding and evidence")], ["decision", msg("Proposal or decision")], ["question", msg("Open question")]];
-/** Starting texts for a document: headings to write into, nothing that has to be filled in. */
-const DOCUMENTS = {
-  talk: [msg("Conversation note"), msg("## Context\n\n## Discussion\n\n## Agreements\n\n## Open questions\n")],
-  decision: [msg("Decision brief"), msg("## Question\n\n## Options\n\n## Recommendation\n\n## Consequences\n")],
-  research: [msg("Research"), msg("## Research question\n\n## Results\n\n## Sources\n\n## Next steps\n")],
-};
+  ["document", msg("A longer piece of writing")]];
 
 async function newEntry(kind, parent, keepPlace) {
   const saveTask = todoSaver();
   let created;
   const closed = openDialog(html`<h2>${t("New")}</h2>
-    <div class="kind-grid" role="radiogroup">${NEW.map(([name, what]) => html`<label class="kind-opt k-${name}"><input type="radio" name="kind" value="${name}" ${name === kind && "checked"}><span class="kicon">${icon(name, 18)}</span><b>${kindLabel(name)}</b><small>${t(what)}</small></label>`)}</div>
+    <div class="kind-grid" role="radiogroup" aria-label="${t("Entry type")}">${NEW.map(([name, what]) => html`<label class="kind-opt k-${name}"><input type="radio" name="kind" value="${name}" ${name === kind && "checked"}><b>${kindLabel(name)}</b><small>${t(what)}</small></label>`)}</div>
     <input id="nw-title" placeholder="${t("Title")}" autocomplete="off" required autofocus aria-label="${t("Title")}">
     <input id="nw-url" type="url" placeholder="${t("https://… Address of the source")}" aria-label="${t("Address")}">
-    <label class="field" id="nw-template-field"><span>${t("Template")}</span><select id="nw-template"><option value="">${t("Empty")}</option>${Object.entries(DOCUMENTS).map(([name, [title]]) => html`<option value="${name}">${t(title)}</option>`)}</select></label>
+    <label class="field" hidden><span>${t("Summary")}</span><input id="nw-summary" maxlength="1000" placeholder="${t("What is it about and why is it useful?")}" autocomplete="off"></label>
     <div id="nw-todos"></div>
     <label class="field"><span>${t("File in")}</span><select id="nw-parent">${topicOptions(parent)}</select></label>
     <p class="hint">${rich("Just drag files and images into the window. Existing material: {link}.", { link: html`<a href="#" data-act="capture">${t("Import files or text")}</a>` })}</p>
@@ -38,23 +31,21 @@ async function newEntry(kind, parent, keepPlace) {
   const adapt = async () => {
     const task = chosen() === "task", todos = $("#nw-todos");
     $("#nw-url").disabled = $("#nw-url").hidden = chosen() !== "source";
-    $("#nw-template-field").hidden = chosen() !== "document";
+    $("#nw-summary").parentElement.hidden = chosen() !== "document";
     $("#nw-parent").parentElement.hidden = task;
     todos.hidden = !task;
     if (task && !todos.childElementCount) fill(todos, await taskChoices());
   };
   $("#dialog .kind-grid").addEventListener("change", adapt);
   adapt();
-  addOwnTemplates($("#nw-template"), "document");
   async function save() {
-    const title = $("#nw-title").value, place = $("#nw-parent").value, template = $("#nw-template").value;
+    const title = $("#nw-title").value, place = $("#nw-parent").value;
     kind = chosen();
     if (kind === "task") {
       created = { id: await createTask(title, "", undefined, undefined, saveTask) };
       return !!created.id;
     }
-    created = await saveAndReload(insertItem({ kind, title, url: (kind === "source" && $("#nw-url").value) || null, parent: place === "auto" ? place : Number(place) || null,
-      ...(kind === "document" && (DOCUMENTS[template] ? { body: t(DOCUMENTS[template][1]) } : { templateId: ownTemplate(template) })) }));
+    created = await saveAndReload(insertItem({ kind, title, description: kind === "document" ? $("#nw-summary").value.trim() || undefined : undefined, url: (kind === "source" && $("#nw-url").value) || null, parent: place === "auto" ? place : Number(place) || null }));
   }
   if (await closed !== "go" || !created || !item(created.id)) return;
   const { id, placedUnder } = created;
@@ -82,7 +73,7 @@ export async function importText(prefill = "", under = undefined, chat = "") {
     <label class="field"><span>${t("File in")}</span><select id="cap-target"><option value="auto">${t("Automatic filing")}</option>${named && html`<option value="here" ${under !== undefined && "selected"}>${item(place).title}</option>`}<option value="root" ${under === null && "selected"}>${t("Inbox (sort later)")}</option></select></label>
     <label class="cap-files" ${chat && "hidden"}>${icon("upload", 20)}<span><b>${t("Choose files or images")}</b><small>${t("or drag them here")} · CSL-JSON, BibTeX</small></span><input type="file" id="cap-files" multiple aria-label="${t("Choose files or images")}"></label>
     <textarea id="cap-text" rows="7" aria-label="${t("Text")}" placeholder="${t("Or paste text here…")}">${prefill}</textarea>
-    <p class="hint">${rich("Text is split up: headings, lines such as <code>Decision: …</code> or <code>Question: …</code> and checkboxes <code>- [ ] …</code> become separate entries. You see a preview before anything is saved.")}</p>
+    <p class="hint">${rich("Text is split up: headings, lines such as <code>Task: …</code> and checkboxes <code>- [ ] …</code> become separate entries. You see a preview before anything is saved.")}</p>
     <label class="field"><span>${t("Origin of the text")}</span><input id="cap-origin" list="origins" value="${chat || stored.read(ORIGIN, "ChatGPT")}"></label>
     <datalist id="origins">${["ChatGPT", "Claude", "Gemini", "Obsidian", t("Email"), t("Conversation"), t("Own note")].map((origin) => html`<option value="${origin}">`)}</datalist>
     <div id="cap-preview" class="plan"></div>
@@ -132,6 +123,7 @@ export async function importText(prefill = "", under = undefined, chat = "") {
   version++;
   if (answer === "files") return upload(files, parent());
   if (answer !== "go" || !created) return;
+  if (noticeDescriptions(created.map(row => item(row.id)).filter(Boolean))) return;
   toast(tn(created.length, "{n} entry added", "{n} entries added"), "", { label: tc("toast", "Show"), run: () => openItem(created[0].id) });
 }
 
@@ -149,7 +141,7 @@ export const upload = guard(async (files, parent = contextTopic()) => {
   if (open() && created.length === 1) openItem(created[0].id);
   else if (open() && created.length) {
     if (S.view === "tree") showInTree(created[0].id);
-    toast(tn(created.length, "{n} entry filed", "{n} entries filed"));
+    if (!noticeDescriptions(created.map(row => item(row.id)).filter(Boolean))) toast(tn(created.length, "{n} entry filed", "{n} entries filed"));
   }
   if (failed.length) toast(failed.join(" · "), "error");
 });
@@ -160,17 +152,27 @@ export const FIRST_PROJECT = () => t("My first project");
 async function newProject() {
   let created;
   const others = allProjects(), closed = openDialog(html`<h2>${t("New project")}</h2><label class="field"><span>${t("Project name")}</span><input id="np-name" required autofocus maxlength="200" autocomplete="off"></label>
-    <label class="field"><span>${t("Structure")}</span><select id="np-structure"><option value="">${t("Start blank")}</option>
-      <option value="basic">${t("Basic structure: goals, research, decisions, implementation, open questions")}</option>
-      ${others.length > 0 && html`<optgroup label="${t("Copy topics only from")}">${others.map(project => html`<option value="${project.id}">${projectLabel(project)}</option>`)}</optgroup>`}</select></label>
+    ${others.length > 0 && html`<label class="field"><span>${t("Copy topics only from")}</span><select id="np-structure">
+      <option value="">${t("Start blank")}</option>${others.map(project => html`<option value="${project.id}">${projectLabel(project)}</option>`)}
+    </select></label>`}
     ${actions(t("Create"))}`, false, async () => {
-    const structure = $("#np-structure").value, source = others.find(project => project.id === Number(structure));
-    created = await createOnce("POST", "/api/projects", { name: $("#np-name").value, template: structure === "basic", templateId: ownTemplate(structure), topicsFrom: source?.id, expected_revision: source?.rev });
+    const structure = $("#np-structure")?.value, source = others.find(project => project.id === Number(structure));
+    created = await createOnce("POST", "/api/projects", { name: $("#np-name").value, topicsFrom: source?.id, expected_revision: source?.rev });
   });
-  addOwnTemplates($("#np-structure"), "project");
   if (await closed !== "go") return;
   here.start?.begun();
   await go("tree", null, created.id);
+}
+
+function noticeDescriptions(items, prefix = "") {
+  const missing = items.filter(missingDescription);
+  if (!missing.length) return false;
+  const { project: { id }, generation } = S.data;
+  toast([prefix, tn(missing.length, "{n} entry needs a description.", "{n} entries need descriptions.")].filter(Boolean).join(" "), "",
+    { label: t("Review"), run: () => {
+      if (id === S.data?.project.id && generation === S.data.generation) return missing.length === 1 ? openItem(missing[0].id) : reviewDescriptions();
+    } });
+  return true;
 }
 
 export async function importProject(file) {
@@ -183,7 +185,8 @@ export async function importProject(file) {
   delete data.dry;
   const { id, name } = await createOnce("POST", "/api/import", data);
   await go("tree", null, id);
-  toast(t("Project “{name}” imported", { name }) + ". " + t("AI access is off for imported projects. You can enable it in Settings."));
+  const message = t("Project “{name}” imported", { name }) + ". " + t("AI access is off for imported projects. You can enable it in Settings.");
+  if (id === S.data?.project.id && !noticeDescriptions(S.data.items, message)) toast(message);
 }
 
 const listed = (label, values, hint, open = false) => values.length > 0 && html`<details${open && html` open`}><summary>${label} (${values.length})</summary>${hint && html`<p class="hint">${hint}</p>`}<ul class="import-list">${values.map((value) => html`<li>${value}</li>`)}</ul></details>`;
@@ -219,7 +222,8 @@ export async function importFolder(file) {
   await sync();
   await go("tree", null, first.id);
   if (incomplete) return toast(t("Incomplete import"), "error");
-  toast(more.length ? t("{n} Projects imported", { n: more.length + 1 }) : t("Imported project “{name}”", { name: first.name }));
+  const message = more.length ? t("{n} Projects imported", { n: more.length + 1 }) : t("Imported project “{name}”", { name: first.name });
+  if (first.id === S.data?.project.id && !noticeDescriptions(S.data.items, message)) toast(message);
 }
 
 Object.assign(ACTIONS, {

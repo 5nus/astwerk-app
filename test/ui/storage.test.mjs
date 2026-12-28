@@ -80,21 +80,28 @@ test("U03/X04: a ZIP retry after losing the final response creates only one proj
   const { open, page, call } = await astwerk(t);
   await open();
   const data = zipWrite([["Bäume.md", "# Bäume\n\nLärche"]]).toString("base64");
-  const send = async () => {
-    const task = page.evaluate(async data => {
+  const send = async (drop = false) => {
+    const task = page.evaluate(async ({ data, drop }) => {
       const file = new File([Uint8Array.from(atob(data), value => value.charCodeAt(0))], "Baum.zip");
+      // Replaying the request with route.fetch loses the Blob in WebKit.
+      // Lose only the reply, after the server has committed the archive.
+      const original = window.fetch;
+      if (drop) window.fetch = async (...args) => {
+        const response = await original(...args);
+        const url = new URL(response.url);
+        if (response.status === 200 && url.pathname === "/api/import/markdown" && url.searchParams.has("expected"))
+          throw new TypeError("Connection lost after import");
+        return response;
+      };
       try { await (await import("/shell/add.js")).importFolder(file); return "ok"; }
       catch (error) { return error.message; }
-    }, data);
+      finally { window.fetch = original; }
+    }, { data, drop });
     await page.locator('#dialog [value="go"]').click();
     return task;
   };
-  await page.route("**/api/import/markdown?*expected=*", async route => {
-    const result = await route.fetch();
-    assert.equal(result.status(), 200);
-    await route.abort();
-  }, { times: 1 });
-  assert.match(await send(), /connection/i);
+  assert.match(await send(true), /connection/i);
+  assert.equal((await call("GET", "/api/projects")).length, 2, "the failed response followed a successful import");
   await open();
   assert.equal(await send(), "ok");
   assert.equal((await call("GET", "/api/projects")).length, 2);

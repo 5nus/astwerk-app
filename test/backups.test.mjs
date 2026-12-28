@@ -20,8 +20,7 @@ import { OPERATIONS } from "../src/server/operations.mjs";
 import { createProject, project, purgeProject, saveScratchpad, trashProject, updateProject } from "../src/server/projects.mjs";
 import { restoreCopy, restoreLive } from "../src/server/restore.mjs";
 import { TASK_OPERATIONS } from "../src/server/task-work.mjs";
-import { saveProjectTemplate } from "../src/server/templates.mjs";
-import { addTemporary } from "../src/server/temporary.mjs";
+import { addTemporary, listTemporary } from "../src/server/temporary.mjs";
 import { openWorkspace } from "../src/server/workspace.mjs";
 import { startInstance } from "../tools/instance.mjs";
 
@@ -41,8 +40,9 @@ async function filled(t) {
   const [file] = attach(db, id, { ...pdf("bericht.pdf", "Alte Fassung"), parent: topic.id });
   link(db, file.id, topic.id, "supports");
   saveScratchpad(db, id, { body: "Gedanke", previous: "" });
-  addTemporary(db, id, { title: "Entwurf", file: pdf("entwurf.pdf", "Nur für heute") });
-  saveProjectTemplate(db, { project: id, name: "Muster" });
+  const { workspace } = await call(db, "temporary_workspace", { op: "create_workspace", name: "Entwürfe", project: id, topic: topic.id, expected_revision: 0 });
+  addTemporary(db, id, { workspace, title: "Entwurf", file: pdf("entwurf.pdf", "Nur für heute") });
+  db.run("INSERT INTO templates(kind, name, source_project, content, created_at, updated_at) VALUES ('project','Muster',?,'{}','x','x')", id);
   saveLayout(db, { expected_revision: readLayout(db).revision, root: ["f-a"], folders: [{ key: "f-a", name: "Ordner", color: "teal", open: true, children: [`p-${id}`] }] });
   await call(db, "task_claim", { id: task.id, action: "claim", secret: "a".repeat(64), expected_revision: 1, expected_work_revision: 0 });
   await call(db, "update_work_rules", { project: id, expected_revision: project(db, id).rev, body: "Nur Tests" });
@@ -79,6 +79,10 @@ test("a backup of a running app holds everything and becomes a data folder of it
   assert.deepEqual([rows(target).items, rows(target).history_versions, broken(target)], [before.items, before.history_versions, []]);
   const again = openWorkspace(target);
   assert.equal(item(again, file.id).fileName, "bericht.pdf");
+  const { workspaces, items: drafts } = listTemporary(again, id);
+  assert.equal(workspaces[0].name, "Entwürfe");
+  assert.equal(drafts[0].workspace, workspaces[0].id);
+  assert.equal(item(again, workspaces[0].topic).title, "Thema");
   again.close();
   assert.throws(() => restoreCopy(backup.path, target), /existiert bereits/);
   assert.deepEqual([leftovers(dir), fs.readdirSync(temp).sort()], [[], ["data", "elsewhere", "restored"]]);

@@ -86,9 +86,9 @@ export const references = (id) => S.data.links.flatMap((link) => {
   return peer ? [{ peer, link, label: relationLabel(link.relation, link.from !== id) }] : [];
 });
 
-/** Where an entry is linked, mentioned or shown, as buttons that lead there. `skip(link)` leaves a link out. */
-export function linkStrip(id, skip = () => false) {
-  const links = [...references(id).filter(({ link }) => !skip(link)), ...backlinks(S.data.items, id).map((peer) => ({ peer, label: t("Mentioned in") })),
+/** Where an entry is linked, mentioned or shown, as buttons that lead there. */
+export function linkStrip(id) {
+  const links = [...references(id), ...backlinks(S.data.items, id).map((peer) => ({ peer, label: t("Mentioned in") })),
     ...usersOf(id).map((peer) => ({ peer, label: peer.embed ? t("Shown in · {project}", { project: peer.projectName }) : t("Mentioned in · {project}", { project: peer.projectName }) }))];
   return links.length > 0 && html`<nav class="link-strip" aria-label="${t("Links")}">${links.map(({ peer, label }) => html`<button type="button" data-act="follow" data-id="${peer.id}">
     ${icon(kindIcon(peer), 15)}<span><small>${label}</small>${peer.title}</span>${icon("chevron", 14)}</button>`)}</nav>`;

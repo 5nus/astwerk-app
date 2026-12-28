@@ -6,7 +6,6 @@ import path from "node:path";
 import { test } from "node:test";
 import { openWorkspace } from "../src/server/workspace.mjs";
 import { createProject } from "../src/server/projects.mjs";
-import { saveProjectTemplate } from "../src/server/templates.mjs";
 import { vaultFiles } from "../src/server/vault.mjs";
 import { readVault } from "../src/server/vault-import.mjs";
 import { briefing } from "../src/server/board.mjs";
@@ -39,14 +38,6 @@ test("E8/P08: search, briefing and structure copy visit all 12,000 topics", t =>
   for (const [at, { parent, title }] of result.entries()) {
     assert.equal(title, "T" + (at + 1));
     assert.equal(parent, result[at - 1]?.id ?? null);
-  }
-});
-
-test("E8: oversized deep templates give a size error and leave no partial template", t => {
-  const { db, id } = setup(t);
-  for (const contents of [false, true]) {
-    assert.throws(() => saveProjectTemplate(db, { project: id, name: "Vorlage", contents }), { status: 413 });
-    assert.equal(db.get("SELECT count(*) n FROM templates").n, 0);
   }
 });
 

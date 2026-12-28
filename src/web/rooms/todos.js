@@ -1,10 +1,11 @@
 // The to-do list as columns of folders, a room on the board and a panel on the
 // dashboard. One task can lie in several folders, and the board can show only
 // what matches a search, a status or the topic somebody is in.
-import { $, $$, ACTIONS, S, ask, assignments, draw, familyOf, guard, highlight, html, hueOf, icon, isTopic, item, moves, publicView, subtree, t, tasksOfTopic, tc, todoSaver, trail, update } from "../core.js";
-import { branches } from "../../shared/tree.mjs";
+import { $, $$, ACTIONS, S, ask, assignments, draw, familyOf, guard, highlight, html, hueOf, icon, isTopic, item, moves, publicView, subtree, t, tc, todoSaver, trail, update } from "../core.js";
+import { matchingFolders, taskIndex } from "../core/task-index.js";
+import { taskFolders } from "../../shared/task-topics.mjs";
 import { openItem } from "../parts.js";
-import { INBOX, enter, filing, limit, menuOf, offer, spot } from "./folders.js";
+import { enter, filing, limit, menuOf, offer, spot } from "./folders.js";
 import { roomMark } from "./rooms.js";
 import { organizeButton } from "./organize.js";
 export { createTask, taskChoices } from "./folders.js";
@@ -94,51 +95,6 @@ $("#dialog").addEventListener("close", hold);
 
 // ── The columns ─────────────────────────────────────────────
 
-/** Tasks immediately inside each folder and progress including its descendants.
- * Both the list's own folders and the topic groups in the inbox use this. */
-function taskIndex(list, { all, children, of }) {
-  const tasks = new Map(), progress = new Map();
-  const add = (id, done, total) => {
-    const [before, count] = progress.get(id) ?? [0, 0];
-    progress.set(id, [before + done, count + total]);
-  };
-  const several = [];
-  for (const task of list) {
-    const places = of(task.id);
-    for (const id of places) tasks.set(id, tasks.get(id) ?? []).get(id).push(task);
-    if (places.length === 1) add(places[0], Number(task.status === "done"), 1);
-    else several.push(task);
-  }
-  // Roll counts up once. A task in several branches only counts once for a common ancestor.
-  for (const { entry, parent } of [...branches(children)].reverse()) {
-    if (parent && progress.has(entry.id)) add(parent, ...progress.get(entry.id));
-  }
-  for (const task of several) {
-    const seen = new Set();
-    for (let id of of(task.id)) while (id && !seen.has(id)) {
-      seen.add(id);
-      add(id, Number(task.status === "done"), 1);
-      id = all.get(id)?.parent;
-    }
-  }
-  return { tasks, progress };
-}
-
-/** Mirror the mind map in the inbox only. Keep the two kinds of folders
- * separate: a topic can never be a target for moving or filing a task. */
-function topicIndex(rows, assigned, family) {
-  const all = new Map(), nearest = new Map();
-  for (const entry of subtree()) {
-    const parent = nearest.get(entry.parent) ?? null;
-    if (isTopic(entry)) all.set(entry.id, { id: entry.id, name: entry.title, parent });
-    nearest.set(entry.id, isTopic(entry) ? entry.id : parent);
-  }
-  all.set(0, { id: 0, name: t("Without a topic"), parent: null });
-  const children = Map.groupBy(all.values(), group => group.parent);
-  const of = id => [...assigned.get(id) ?? [0]].filter(topic => !family || familyOf(topic) === family.id);
-  return { children, ...taskIndex(rows, { all, children, of }) };
-}
-
 const DRAGGED = "application/x-astwerk-todo";
 /** What is dragged: `task` or `folder`, and the column it comes `from`. */
 let drag = null, follow = () => {};
@@ -146,71 +102,54 @@ const resize = new ResizeObserver(() => follow());
 /** Fills `root`. `state` is the one of the board, which can search and filter; the dashboard has none. Returns the function that shows a task. */
 export function bindTodos(root, state = null) {
   shown = root;
-  const here = spot(), { all, way, children, below, named, of } = filing(), search = state && $(".td-search input", root.closest(".board-todos"));
-  const list = allTasks(), { tasks, progress } = taskIndex(list, { all, children, of }), assigned = assignments();
-  let words, family, track, width;
-  const status = () => state?.taskStatus ?? "all", matches = (task) => status() === "all" || (task.status === "done") === (status() === "done");
-  // With no folders of one's own, show the grouped inbox straight away.
-  if (!here.visited && all.size === 1 && tasks.has(INBOX)) here.folder = INBOX;
+  const here = spot(), search = state && $(".td-search input", root.closest(".board-todos"));
+  const everyTask = allTasks(), assigned = assignments();
+  let topic, list, of, all, way, below, named, tasks, progress, visible, words, family, track, width;
+  // Filter the tasks before counting folders. A link and a place in the tree can lead
+  // to the same task, and the same task may contribute to several folder paths.
+  function scope(id) {
+    topic = id;
+    const view = taskFolders(everyTask, subtree(topic), topic, assigned, S.data.todos, t("Topic"));
+    const directory = filing(view.folders);
+    ({ list, of } = view);
+    ({ all, way, below, named } = directory);
+    ({ tasks, progress } = taskIndex(list, { children: directory.children, of }));
+    visible = topic === null ? all : matchingFolders(all, S.data.todos.assignments, progress);
+    // Filtering can shorten a path. Only an explicit choice replaces it.
+    const chosen = here.filteredOut ?? here.folder;
+    const folder = !chosen || visible.has(chosen) ? chosen : way(chosen).findLast(each => visible.has(each.id))?.id ?? null;
+    here.filteredOut = topic === null || chosen === folder ? null : chosen;
+    if (here.folder !== folder) { here.folder = folder; here.left = null; }
+    if (search) search.setAttribute("aria-label", topic === null ? t("Search all tasks") : t("Search tasks in “{title}”", item(topic)));
+  }
   if (state) {
-    // The first visit opens the first folder with tasks. Without folders that is the inbox, which says when it is empty.
-    if (!here.visited) here.folder ??= [...all.keys()].slice(1).find((id) => tasks.has(id)) ?? (tasks.has(INBOX) || all.size === 1 ? INBOX : null);
-    // A new task does not hide behind a filter.
-    if (here.fresh) Object.assign(state, { taskQuery: "", taskFamily: null }, status() === "done" && { taskStatus: "all" });
     here.off = state.taskTopicOff = state.taskTopicOff === S.focus ? S.focus : null;
+    if (state.taskView?.topic !== S.focus || here.showFolder) state.taskView = null;
+    if (here.showFolder) Object.assign(state, { taskQuery: "", taskFamily: null });
   }
-  function unfold(id) {
-    for (const group of assigned.get(id) ?? [0]) {
-      here.expanded.set(group, true);
-      for (const topic of trail(item(group)?.parent)) if (isTopic(topic)) here.expanded.set(topic.id, true);
-    }
-  }
-  if (here.fresh) unfold(here.task);
-  Object.assign(here, { visited: true, fresh: false });
+  scope(limit());
+  const flat = () => topic !== null && state.taskView?.topic === topic && state.taskView.mode === "list";
+  const status = () => state?.taskStatus ?? "all", matches = (task) => status() === "all" || (task.status === "done") === (status() === "done");
+  // A new task does not hide behind a filter.
+  if (state && here.fresh) Object.assign(state, { taskQuery: "", taskFamily: null }, status() === "done" && { taskStatus: "all" });
+  Object.assign(here, { fresh: false, showFolder: false });
 
   // ── Rows ──
   const more = (name) => !publicView && html`<button class="td-more" aria-label="${t("Actions for {name}", { name })}">${icon("more", 17)}</button>`;
   const link = (topic) => isTopic(topic) && html`<button class="room-origin" data-act="node" data-id="${topic.id}" style="--h:${hueOf(topic.id)}" title="${t("Show in the mind map")}" aria-label="${t("Show topic {title} in the mind map", topic)}">${topic.title}</button>`;
   const ring = ([done, total] = []) => total && html`<small title="${t("{done} of {total} done", { done, total })}"><i style="--pct:${done / total * 100}%"></i>${done}/${total}</small>`;
-  function folderRow({ id, name }, open) {
-    return html`<div class="td-row ${open && "td-active"}" data-key="f${id}" data-folder="${id}" draggable="${!publicView && id !== INBOX}"><button class="td-main" aria-expanded="${open}" title="${name}">${icon(id === INBOX ? "task" : "folder", 20)}<span>${name}</span>${
-      ring(progress.get(id))}${icon("chevron", 14)}</button>${more(name)}</div>`;
+  function folderRow({ id, name, topic: source }, open) {
+    return html`<div class="td-row ${open && "td-active"}" data-key="f${id}" data-folder="${id}" draggable="${!publicView && topic === null && !source}"><button class="td-main" aria-expanded="${open}" title="${name}">${icon("folder", 20)}<span>${name}</span>${
+      ring(progress.get(id))}${icon("chevron", 14)}</button>${source
+        ? html`<button class="td-more" data-act="node" data-id="${source}" title="${t("Show in the mind map")}" aria-label="${t("Show topic {title} in the mind map", { title: name })}">${icon("external", 14)}</button>`
+        : more(name)}</div>`;
   }
   /** `note` says where else a task is, `origin` is its topic. */
-  function taskRow(task, note, origin, group, depth) {
+  function taskRow(task, note, origin) {
     const { id, title } = task, active = here.task === id;
-    return html`<div class="td-row todo ${task.status === "done" && "done"} ${stroke(id)} ${active && "td-active"}" data-key="t${id}${group == null ? "" : `-${group}`}" data-task="${id}" ${group != null && indent(group, depth)} draggable="${!publicView && !words.length && limit() === null}">${tick(task)}
+    return html`<div class="td-row todo ${task.status === "done" && "done"} ${stroke(id)} ${active && "td-active"}" data-key="t${id}" data-task="${id}" draggable="${!publicView && !words.length && topic === null}">${tick(task)}
       <button class="td-main todo-title" ${setupAction(task)} aria-current="${active}" title="${title}"><span><bdi class="ink">${highlight(title, words)}</bdi>${note && html`<small>${note}</small>`}</span></button>${link(origin)}${
-      words.length > 0 && html`<button class="td-locate" data-locate="${id}" title="${t("Show in folder")}" aria-label="${t("Show in folder")}">${icon("folder", 16)}</button>`}${more(title)}</div>`;
-  }
-  const indent = (parent, depth) => html`data-group-parent="${parent}" role="treeitem" aria-level="${depth + 1}" style="--indent:${Math.min(depth, 7)}"`;
-  function grouped(rows) {
-    const groups = topicIndex(rows, assigned, family), output = [];
-    // A flat stack keeps very deep projects out of both the call stack and the DOM hierarchy.
-    const pending = [];
-    function below(parent, depth) {
-      const groupsHere = groups.children.get(parent) ?? [];
-      for (let k = groupsHere.length - 1; k >= 0; k--) {
-        const group = groupsHere[k];
-        if (groups.progress.has(group.id)) pending.push({ group, depth });
-      }
-    }
-    below(null, 0);
-    while (pending.length) {
-      const { group, depth, files } = pending.pop(), { id, name, parent } = group;
-      if (files) {
-        for (const task of groups.tasks.get(id)) output.push(taskRow(task, "", null, id, depth));
-        continue;
-      }
-      const open = here.expanded.get(id) ?? depth < 2;
-      output.push(html`<div class="td-row td-group" data-key="g${id}" ${indent(parent, depth)} aria-expanded="${open}">
-        <button type="button" class="td-main" data-group="${id}" aria-expanded="${open}" title="${name}">${icon("chevron", 14)}${icon("folder", 19)}<span>${name}</span>${ring(groups.progress.get(id))}</button>${
-          state && id !== 0 && html`<button class="td-more" data-act="node" data-id="${id}" title="${t("Show in the mind map")}" aria-label="${t("Show topic {title} in the mind map", { title: name })}">${icon("external", 14)}</button>`}</div>`);
-      if (!open) continue;
-      if (groups.tasks.has(id)) pending.push({ group, depth: depth + 1, files: true });
-      below(id, depth + 1);
-    }
-    return output;
+      (words.length > 0 || (flat() && all.size > 0)) && html`<button class="td-locate" data-locate="${id}" title="${t("Show in folder")}" aria-label="${t("Show in folder")}">${icon("folder", 16)}</button>`}${more(title)}</div>`;
   }
   const unmatched = html`<div class="td-void">${t("No matching tasks")}</div>`;
   /** An empty column says so and offers what fits there. */
@@ -225,32 +164,36 @@ export function bindTodos(root, state = null) {
       const text = [task.title, task.body, ...of(task.id).flatMap(id => way(id).map(folder => folder.name)), ...[...topics].flatMap(id => trail(id).map(({ title }) => title))].join(" ").toLocaleLowerCase("de");
       return matches(task) && words.every((word) => text.includes(word));
     });
-    return html`<section class="td-column td-results" data-key="?" data-scroll-column aria-label="${t("Search results")}"><div class="board-scroll">${rows.length ? rows.map((task) => taskRow(task, of(task.id).map(named).join(" · "))) : unmatched}</div></section>`;
+    return html`<section class="td-column td-results" data-key="?" data-scroll-column aria-label="${t("Search results")}"><div class="board-scroll">${rows.length ? rows.map((task) => taskRow(task, of(task.id).map(named).filter(Boolean).join(" · "))) : unmatched}</div></section>`;
   }
   /** The tasks of one topic as one list. A task in several topics says where else it is. */
   function ofTopic(id) {
-    const { title } = item(id), every = tasksOfTopic(id), rows = every.filter(matches);
-    const others = (task) => [...assigned.get(task.id)].filter((topic) => topic !== id).map((topic) => item(topic).title).join(", ");
-    return html`<section class="td-column td-results td-of-topic" data-key="${id}" data-scroll-column data-col="" aria-label="${t("Tasks for {title}", { title })}"><h3 style="--h:${hueOf(id)}"><span>${title}</span><small>${rows.length}</small></h3>
-      <div class="board-scroll">${rows.map((task) => taskRow(task, others(task) && t("also in {topics}", { topics: others(task) })))}${!rows.length && empty("task", !every.length ? t("No tasks yet") : status() === "open" ? t("No open tasks") : t("No completed tasks"),
-        !every.length && t("No tasks assigned to this topic."), html`<button class="td-empty-alt" data-all-tasks>${t("All tasks")}</button>`)}</div></section>`;
+    const { title } = item(id), rows = list.filter(matches);
+    const note = (task) => {
+      const others = [...assigned.get(task.id) ?? []].filter(place => place !== id).map(place => item(place).title).join(", ");
+      return [S.data.todos.assignments[task.id]?.map(named).join(" · "), others && (assigned.get(task.id).has(id) ? t("also in {topics}", { topics: others }) : others)].filter(Boolean).join(" · ");
+    };
+    return html`<section class="td-column td-results td-of-topic" data-key="@list:${id}" data-scroll-column data-col="" aria-label="${t("Tasks for {title}", { title })}"><h3 style="--h:${hueOf(id)}"><span>${title}</span><small>${rows.length}</small></h3>
+      <div class="board-scroll">${rows.map(task => taskRow(task, note(task)))}${!rows.length && empty("task", !list.length ? t("No tasks yet") : status() === "open" ? t("No open tasks") : t("No completed tasks"),
+        !list.length && t("No tasks assigned to this topic."), html`<button class="td-empty-alt" data-all-tasks>${t("All tasks")}</button>`)}</div></section>`;
   }
   /** The content of a folder, null for the first column. `next` is the folder open beside it, `topics` are the main topics of the tasks in the last one. */
   function inFolder(folder, next, topics) {
-    const id = folder?.id ?? null, name = folder?.name ?? tc("history", "Location"), folders = below(id), every = tasks.get(id) ?? [];
+    const id = folder?.id ?? null, name = folder?.name ?? t("Folders"), every = tasks.get(id) ?? [];
+    const folders = below(id).filter(each => visible.has(each.id));
     const rows = every.filter((task) => matches(task) && (!family || id !== here.folder || familiesOf(task).has(family.id)));
-    const byTopic = id === INBOX && rows.length > 0 && every.some(task => assigned.has(task.id));
     // Tasks of one and the same topic name it once, in the head.
-    const shared = !byTopic && state && rows.length > 1 && rows.every(({ parent }) => parent === rows[0].parent);
+    const shared = folder && state && rows.length > 1 && rows.every(({ parent }) => parent === rows[0].parent);
     const nothing = () => {
       const open = status() === "open";
       if (every.length) return html`<div class="td-void" role="note"><p>${family ? (open ? t("No open tasks for this topic.") : t("No completed tasks for this topic.")) : open ? t("No open tasks in this folder.") : t("No completed tasks in this folder.")}</p><button class="td-empty" data-status="all">${t("Show all")}</button></div>`;
       if (publicView) return unmatched;
-      return id === INBOX ? empty("task", t("The inbox is empty"), t("Tasks without a folder end up here."))
+      return id === null ? empty("task", t("No tasks yet"), "", html`<button class="td-empty-alt" data-act="td-folder">${t("New folder")}</button>`)
         : empty("folder", t("The folder is empty"), t("There are no tasks or subfolders here yet."), html`<button class="td-empty-alt" data-act="td-folder">${t("Create subfolder")}</button>`);
     };
-    return html`<section class="td-column" data-key="${id ?? "top"}" data-scroll-column data-col="${id}" aria-label="${name}"><h3 title="${name}"><span>${name}</span><small>${folders.length + rows.length}</small>${shared && link(item(rows[0].parent))}</h3>
-      <div class="board-scroll" ${byTopic && html`role="tree" aria-label="${t("{title} by topic", { title: name })}"`}>${folders.map((each) => folderRow(each, each === next))}${byTopic ? grouped(rows) : rows.map((task) => taskRow(task, "", state && !shared && item(task.parent)))}${
+    return html`<section class="td-column" data-key="${id}" data-scroll-column data-col="${id}" aria-label="${name}">
+      ${(folder || next) && html`<h3 title="${name}"><span>${name}</span><small>${folders.length + rows.length}</small>${shared && link(item(rows[0].parent))}</h3>`}
+      <div class="board-scroll">${folders.map((each) => folderRow(each, each === next))}${rows.map((task) => taskRow(task, "", state && !shared && item(task.parent)))}${
         !id && topics.size > 1 && html`<div class="td-families" role="group" aria-label="${t("Filter by main topic")}"><h4>${t("Topics in this folder")}</h4>${[...topics].map(([topic, n]) => html`<button class="td-main" data-family="${topic}" aria-pressed="${
           family?.id === topic}" style="--h:${hueOf(topic)}" title="${item(topic).title}"><span>${item(topic).title}</span><small>${n}</small></button>`)}</div>`}${!folders.length && !rows.length && nothing()}</div></section>`;
   }
@@ -290,7 +233,7 @@ export function bindTodos(root, state = null) {
   };
   const familiesOf = task => new Set(Array.from(assigned.get(task.id) ?? [], familyOf));
   function show(moving = false) {
-    const chain = way(here.folder), topic = limit(), topics = new Map(), before = track?.scrollLeft, choices = [["all", t("All")], ["open", tc("status", "Open")], ["done", tc("status", "Done")]];
+    const chain = way(here.folder), topics = new Map(), before = track?.scrollLeft, choices = [["all", t("All")], ["open", tc("status", "Open")], ["done", tc("status", "Done")]];
     const tail = chain.slice(-8);
     earlier = chain.slice(0, chain.length - tail.length);
     words = (state?.taskQuery ?? "").toLocaleLowerCase("de").split(/\s+/).filter(Boolean);
@@ -303,15 +246,21 @@ export function bindTodos(root, state = null) {
       state.taskFamily = family?.id ?? null;
     }
     draw(root, html`<div class="td-toolbar">
+      ${topic !== null && html`<div class="td-scope">
+        <button class="td-unfilter" data-all-tasks title="${t("All tasks")}" aria-label="${t("All tasks")}"><span>${item(topic).title}</span> ×</button>
+        <div class="td-mode" role="group" aria-label="${t("Task view")}">
+          <button data-task-view="folders" aria-pressed="${!flat()}">${t("Folders")}</button>
+          <button data-task-view="list" aria-pressed="${flat()}">${t("List")}</button>
+        </div></div>`}
       <div class="td-arrows"><button data-step="-1" aria-label="${t("Previous column")}">${icon("chevron")}</button><button data-step="1" aria-label="${t("Next column")}">${icon("chevron")}</button></div>
-      <nav class="td-path" aria-label="${t("Folder path")}"><button class="td-ancestors" aria-label="${t("Parent folders")}" aria-haspopup="menu">${icon("more", 17)}</button>
+      <nav class="td-path" aria-label="${t("Folder path")}" ${flat() && "hidden"}><button class="td-ancestors" aria-label="${t("Parent folders")}" aria-haspopup="menu">${icon("more", 17)}</button>
         <span><button data-go="">${t("Folders")}</button></span>${tail.map(({ id, name }) => html`<span>${icon("chevron", 13)}<button data-go="${id}" title="${name}">${name}</button></span>`)}</nav>
-      ${words.length ? html`<button class="td-clear" data-clear-search>${t("All folders ×")}</button>` : topic !== null ? html`<button class="td-clear" data-all-tasks>${t("All tasks ×")}</button>`
+      ${words.length ? html`<button class="td-clear" data-clear-search>${t("All folders ×")}</button>`
         : family && html`<button class="td-unfilter" title="${t("Remove topic filter")}" data-family="">${family.title} ×</button>`}
       ${organizeButton()}
       ${state && html`<div class="td-filter" role="group" aria-label="${t("Task status")}">${choices.map(([id, label]) => html`<button data-status="${id}" aria-pressed="${status() === id}">${label}</button>`)}
         <select aria-label="${t("Task status")}">${choices.map(([id, label]) => html`<option value="${id}" ${status() === id && "selected"}>${label}</option>`)}</select></div>`}</div>
-      <div class="td-track" data-scroll-track>${words.length ? found() : topic !== null ? ofTopic(topic) : [inFolder(null, chain[0], topics), ...tail.map((folder, i) => inFolder(folder, tail[i + 1], topics))]}</div>`);
+      <div class="td-track" data-scroll-track>${words.length ? found() : flat() ? ofTopic(topic) : [inFolder(null, chain[0], topics), ...tail.map((folder, i) => inFolder(folder, tail[i + 1], topics))]}</div>`);
     track = $(".td-track", root);
     track.onscroll = edges;
     for (const scroller of $$(".board-scroll", track)) {
@@ -332,19 +281,18 @@ export function bindTodos(root, state = null) {
     if (search) Object.assign(state, { taskQuery: search.value = text, taskFamily: null });
     here.tops.delete("?");
   }
-  const leaveTopic = () => { if (state) here.off = state.taskTopicOff = S.focus; };
+  const leaveTopic = () => { here.off = state.taskTopicOff = S.focus; scope(null); };
   function go(folder, moving) {
     look("");
-    leaveTopic();
     enter(folder || null);
     show(moving);
   }
   function reveal(id) {
-    const folders = of(id), topic = limit();
     look("");
     if (!matches(item(id))) state.taskStatus = "all";
-    if (topic !== null && !assigned.get(id)?.has(topic)) leaveTopic();
-    if (folders.includes(INBOX)) unfold(id);
+    if (topic !== null && !list.includes(item(id))) leaveTopic();
+    if (topic !== null) state.taskView = { topic, mode: "folders" };
+    const folders = of(id);
     enter(folders.includes(here.folder) ? here.folder : folders[0], id);
     show();
     const row = $(`.td-column:last-child [data-task="${id}"]`, root);
@@ -352,19 +300,21 @@ export function bindTodos(root, state = null) {
   }
   /** What the buttons without an action do, by the name of their data. What a pointer pressed may move. */
   const uses = {
-    group(id) {
-      const button = $(`[data-group="${id}"]`, root);
-      here.expanded.set(Number(id), button.getAttribute("aria-expanded") !== "true");
-      show();
-    },
     clearSearch() { look(""); show(); },
     allTasks(_, moving) { leaveTopic(); show(moving); },
+    taskView(mode, moving) {
+      look("");
+      state.taskView = { topic, mode };
+      here.left = null;
+      show(moving);
+      if (!moving) $(".td-mode [aria-pressed=true]", root).focus({ preventScroll: true });
+    },
     locate: (id) => reveal(Number(id)),
     go,
     status(value) { state.taskStatus = value; here.tops.clear(); show(); },
     family(id, moving) {
       state.taskFamily = Number(id) === state.taskFamily ? null : Number(id) || null;
-      here.tops.delete(here.folder);
+      here.tops.delete(here.folder ?? "");
       here.left = null;
       show(moving);
     },
@@ -412,7 +362,7 @@ export function bindTodos(root, state = null) {
     const row = e.target.closest(".td-row, .td-column");
     e.stopPropagation();
     e.preventDefault();
-    if (row && !row.matches(".td-group")) menuOf(row, row, { x: e.clientX, y: e.clientY });
+    if (row) menuOf(row, row, { x: e.clientX, y: e.clientY });
   };
   root.onkeydown = (e) => {
     const { key, target } = e, column = target.closest(".td-column"), folder = column?.dataset.col;
@@ -420,17 +370,12 @@ export function bindTodos(root, state = null) {
     const rows = $$(".td-main", column), at = rows.indexOf(target), above = rows.slice(0, Math.max(at, 0)), under = rows.slice(at + 1);
     /** Within the height of the column, for turning a page. */
     const near = (row) => Math.abs(row.parentNode.offsetTop - target.parentNode.offsetTop) < target.closest(".board-scroll").clientHeight;
-    const parent = target.closest(".td-row")?.dataset.groupParent, group = target.matches("[data-group]");
     const ways = {
-      ArrowRight: () => group && target.getAttribute("aria-expanded") === "true" ? under[0]?.focus() : target.click(),
-      ArrowLeft: () => {
-        if (group && target.getAttribute("aria-expanded") === "true") target.click();
-        else if (parent) $(`[data-group="${parent}"]`, column)?.focus();
-        else { go(all.get(folder).parent); $(`[data-folder="${folder}"] .td-main`, root)?.focus(); }
-      },
+      ArrowRight: () => target.click(),
+      ArrowLeft: () => { go(all.get(folder).parent); $(`[data-folder="${folder}"] .td-main`, root)?.focus(); },
       ArrowDown: () => under[0]?.focus(), ArrowUp: () => above.at(-1)?.focus(), Home: () => rows[0].focus(), End: () => rows.at(-1).focus(),
       PageDown: () => (under.findLast(near) ?? under[0])?.focus(), PageUp: () => (above.find(near) ?? above.at(-1))?.focus(),
-      ContextMenu: !group && (() => menuOf(target.closest(".td-row") ?? column, target)), " ": target.matches(".todo-title") && (() => $(".todo-check", target.parentNode).click()),
+      ContextMenu: () => menuOf(target.closest(".td-row") ?? column, target), " ": target.matches(".todo-title") && (() => $(".todo-check", target.parentNode).click()),
     };
     const run = key === "ArrowLeft" ? folder && ways.ArrowLeft : at >= 0 && ways[e.shiftKey && key === "F10" ? "ContextMenu" : key];
     if (!run) return;
@@ -444,13 +389,19 @@ export function bindTodos(root, state = null) {
   /** What dropping here means: where it is marked, how, and the operation. */
   function landing({ target: at, clientY, altKey }) {
     const target = at.closest("[data-folder], .td-column"), { task, folder, from } = drag, into = target?.dataset.folder ?? (target?.dataset.col || null);
-    if (at.closest(".td-group")) return [];
-    // The inbox takes a task out of every folder, any other folder out of the one it came from; with Alt it stays there as well.
-    if (task) return into && into !== from ? [target, "into", { op: "file_task", id: task, folders: into === INBOX ? [] : [...new Set(of(task).filter((id) => id !== INBOX && (altKey || id !== from))).add(into)] }] : [];
-    if (!target || into === INBOX || way(into).some(({ id }) => id === folder)) return [];
+    if (!target || all.get(into)?.topic) return [];
+    // Only saved folder IDs go to the server. Alt keeps the original filing too.
+    if (task) {
+      const folders = new Set(S.data.todos.assignments[task] ?? []);
+      if (into === from || (!into && (altKey || !folders.has(from)))) return [];
+      if (!altKey) folders.delete(from);
+      if (into) folders.add(into);
+      return [target, "into", { op: "file_task", id: task, folders: [...folders] }];
+    }
+    if (way(into).some(({ id }) => id === folder)) return [];
     const { top, height } = target.getBoundingClientRect(), part = target.dataset.folder ? (clientY - top) / height : 0.5, aim = part < 0.28 ? "before" : part > 0.72 ? "after" : "into";
     if (aim === "into") return [target, aim, { op: "edit_folder", folder, container: into }];
-    const { parent } = all.get(into), beside = below(parent).filter(({ id }) => id !== INBOX && id !== folder).findIndex(({ id }) => id === into);
+    const { parent } = all.get(into), beside = below(parent).filter(({ id, topic }) => !topic && id !== folder).findIndex(({ id }) => id === into);
     return [target, aim, { op: "edit_folder", folder, container: parent, position: beside + Number(aim === "after") }];
   }
   root.ondragstart = (e) => {

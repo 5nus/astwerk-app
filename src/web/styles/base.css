@@ -40,7 +40,7 @@
   /* Kinds and families: the same cloth in other dyes. */
   --tone-l: .79; --tone-c: .082; --ink-l: .85; --ink-c: .058; --wash-l: .245; --wash-c: .026; --branch-l: .8; --branch-c: .075;
   --k-topic: oklch(.8 .1 296); --k-note: oklch(.8 .075 312); --k-document: oklch(.8 .075 264); --k-source: oklch(.81 .07 212); --k-image: oklch(.81 .075 348);
-  --k-finding: oklch(.82 .08 158); --k-question: oklch(.84 .085 80); --k-decision: oklch(.79 .09 12); --k-task: oklch(.8 .08 280);
+  --k-green: oklch(.82 .08 158); --k-amber: oklch(.84 .085 80); --k-task: oklch(.8 .08 280);
   /* Light from above: what rests, what is lifted, what floats, the lit upper edge, and the shade in a hollow. */
   --light: radial-gradient(90% 58% at 58% -14%, #2b2236, transparent 74%);
   --rest: 0 1px 2px #0006, 0 10px 20px -12px #000a; --lift: 0 2px 4px #0006, 0 24px 44px -20px #000c;
@@ -73,7 +73,7 @@
   --candle: #8a5a1c; --candle-glow: #e9b25e; --candle-soft: #fbf0de; --candle-line: #e5c99b; --ink-pen: #00665f;
   --tone-l: .58; --tone-c: .105; --ink-l: .43; --ink-c: .085; --wash-l: .972; --wash-c: .012; --branch-l: .48; --branch-c: .085;
   --k-topic: oklch(.5 .15 296); --k-note: oklch(.5 .11 312); --k-document: oklch(.5 .11 264); --k-source: oklch(.5 .085 215); --k-image: oklch(.51 .12 348);
-  --k-finding: oklch(.5 .09 158); --k-question: oklch(.52 .1 72); --k-decision: oklch(.51 .13 12); --k-task: oklch(.5 .12 280);
+  --k-green: oklch(.5 .09 158); --k-amber: oklch(.52 .1 72); --k-task: oklch(.5 .12 280);
   --light: radial-gradient(90% 60% at 58% -14%, #fffefc, transparent 76%);
   --rest: 0 1px 2px #4a22330d, 0 8px 18px -12px #4a223333; --lift: 0 1px 3px #4a22330f, 0 22px 40px -22px #4a223352;
   --shadow: 0 1px 3px #4a223312, 0 14px 32px -14px #4a223329, 0 50px 100px -40px #4a223361; --edge: inset 0 1px 0 #fff; --hollow: inset 0 1px 2px #4a223317;
@@ -205,7 +205,7 @@ pre.copy { margin: 0; padding: 11px 13px; border: 1px solid var(--line); border-
 
 /* ── Signs ─────────────────────────────────────────────── */
 .k-topic { --k: var(--k-topic); } .k-note { --k: var(--k-note); } .k-document { --k: var(--k-document); } .k-source { --k: var(--k-source); }
-.k-finding { --k: var(--k-finding); } .k-question { --k: var(--k-question); } .k-decision { --k: var(--k-decision); } .k-task { --k: var(--k-task); }
+.k-task { --k: var(--k-task); }
 /* What an entry is, where it lies and who brought it (core/signs.js): the same few signs everywhere. */
 .kicon, .sign { flex: none; display: inline-grid; place-items: center; width: 26px; height: 26px; color: var(--k, var(--accent)); }
 .flame { overflow: visible; fill: var(--candle-glow); pointer-events: none; transform-origin: 50% 92%; .sign > & { width: 11px; height: 18px; } }

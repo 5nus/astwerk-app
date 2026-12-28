@@ -392,7 +392,7 @@ test("an app asks to become the assistant", async (t) => {
   assert.equal((await status()).provider, "claude");
 });
 
-test("Organize inbox previews topics, confirms a subset, offers undo and separately opts in to future work", async t => {
+test("Organize tasks previews topics, confirms a subset, offers undo and separately opts in to future work", async t => {
   const { page, open, on, call, project, programs } = await assistant(t);
   const api = `/api/projects/${project}`, status = () => call("GET", `/api/assistant/${project}/filing`);
   const add = (kind, title, parent = null) => call("POST", `${api}/items`, { kind, title, parent });
@@ -403,7 +403,7 @@ test("Organize inbox previews topics, confirms a subset, offers undo and separat
   const press = name => dialog.locator(`[data-organize=${name}]`).click();
   const field = task => dialog.locator(`input[value="${task.id}"]`);
   await launch.press("Enter");
-  await dialog.getByText("3 open tasks in the inbox").waitFor();
+  await dialog.getByText("3 open tasks without a folder").waitFor();
   assert.equal(await field(known).isChecked(), true);
   assert.equal(await field(unknown).isDisabled(), true);
   assert.equal(await dialog.locator("[data-organize=suggest]").count(), 0);
@@ -442,7 +442,7 @@ test("Organize inbox previews topics, confirms a subset, offers undo and separat
   assert.equal(programs.calls("question").length, 1);
 });
 
-test("Organize inbox automatically files an ordinary new task and checks an upload while the project stays open", async t => {
+test("Organize tasks automatically files an ordinary new task and checks an upload while the project stays open", async t => {
   const { page, open, on, call, project, programs, base } = await assistant(t);
   const api = `/api/projects/${project}`, state = () => call("GET", api);
   const { id: topic } = await call("POST", `${api}/items`, { kind: "topic", title: "Greenhouse", parent: null });
@@ -454,7 +454,7 @@ test("Organize inbox automatically files an ordinary new task and checks an uplo
   await press("on");
   await dialog.locator("[data-organize=off]").waitFor();
   await press("close");
-  await page.locator(".dash [data-act=todo-new]").click();
+  await page.locator(".dash header [data-act=todo-new]").click();
   await page.locator("#todo-new-title").fill("Greenhouse repairs");
   await dialog.getByRole("button", { name: "Create", exact: true }).click();
   await dialog.waitFor({ state: "hidden" });
@@ -481,4 +481,40 @@ test("Organize inbox automatically files an ordinary new task and checks an uplo
   assert.ok(after.items.some(i => i.id === upload));
   assert.ok(!after.items.some(i => i.title === "Order window panes"));
   assert.equal(programs.calls("question").length, 2);
+});
+test("a description draft is requested explicitly, cited and saved only after review", async t => {
+  const { page, open, on, call, project, programs, items } = await assistant(t);
+  const quote = "Replicas are displayed instead of the originals.", description = "The museum exhibits copies to protect fragile originals.";
+  const entry = await call("POST", `/api/projects/${project}/items`, { title: "Exhibition notes", kind: "document", body: quote });
+  const original = async () => (await items()).find(item => item.id === entry.id), before = await original();
+  await on();
+  // Clear the separately enabled background analysis before opening the board.
+  await call("POST", `/api/assistant/${project}/analyze`, {});
+  programs.forget();
+  programs.set({ answers: [{ say: { description: null, quote: null } }, { say: { description, quote } }] });
+  await open();
+  await page.locator("#top [data-act=areas]").click();
+  await page.locator('#menu [data-section="documents"], #menu [data-key="documents"]').click();
+  await page.locator(`.reading [data-file="${entry.id}"]`).click();
+  await page.locator(".reading [data-act=describe-entry]").click();
+  const dialog = page.locator("#dialog"), ask = dialog.getByRole("button", { name: "Ask for a draft" }), field = dialog.locator("#entry-description");
+  await ask.waitFor();
+  assert.match(await dialog.innerText(), /model-large.*text excerpt.*vision and working rules.*Charges/);
+  assert.equal(programs.calls("question").length, 0);
+  await ask.click();
+  await dialog.getByText(/There is not enough readable information.*main point/).waitFor();
+  assert.equal(await field.inputValue(), "");
+  await ask.click();
+  await dialog.locator("q").waitFor();
+  assert.equal(await dialog.locator("q").textContent(), quote);
+  assert.equal(await field.inputValue(), "");
+  await dialog.getByRole("button", { name: "Use this draft" }).click();
+  assert.equal(await field.inputValue(), description);
+  assert.deepEqual(await original(), before);
+  await field.fill(description + " For the winter show.");
+  await dialog.locator(".actions .primary").click();
+  await dialog.waitFor({ state: "hidden" });
+  const result = await original();
+  assert.equal(result.body, quote);
+  assert.equal(result.metadata[0].value, description + " For the winter show.");
 });

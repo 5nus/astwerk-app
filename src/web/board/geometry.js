@@ -1,6 +1,7 @@
 // The mind map in numbers: one centre, what lies around it, and how far each
 // piece may grow when the map is seen from afar. Nothing here knows the zoom,
 // so zooming never lays anything out again.
+import { taskIndex } from "../core/task-index.js";
 
 /** A topic, and the round core in the middle. */
 export const WIDTH = 260, CORE = 202;
@@ -21,10 +22,10 @@ const LOOSE = 1.15;
  * Every topic with its subtopics and entries. An entry belongs to the nearest topic above it, even if a document
  * or a task lies in between. This changes with the project, not with the place somebody looks at.
  */
-export function indexHierarchy(kids) {
+export function indexHierarchy(kids, assigned = new Map()) {
   const nodes = new Map(), parents = new Map(), tasks = [];
   const topic = (id, up) => {
-    const node = { id, up, children: [], entries: [], pending: 0, count: 0 };
+    const node = { id, up, children: [], entries: [], pending: 0, count: 0, open: 0 };
     nodes.set(id, node);
     return node;
   };
@@ -32,7 +33,7 @@ export function indexHierarchy(kids) {
   while (stack.length) {
     const frame = stack.at(-1), { node, list } = frame;
     if (frame.at === list.length) { stack.pop(); continue; }
-    const { id, kind, review } = list[frame.at++];
+    const entry = list[frame.at++], { id, kind, review } = entry;
     if (review && kind !== "task") node.pending++;
     let next = node;
     if (kind === "topic") {
@@ -40,7 +41,7 @@ export function indexHierarchy(kids) {
       node.children.push(next);
     } else {
       parents.set(id, node.id);
-      if (kind === "task") tasks.push(id);
+      if (kind === "task") tasks.push(entry);
       else { node.entries.push(id); node.count++; }
     }
     const children = kids(id);
@@ -52,7 +53,16 @@ export function indexHierarchy(kids) {
     parent.pending += node.pending;
     parent.count += node.count;
   }
-  return { nodes, parents, tasks: tasks.sort((a, b) => a - b) };
+  if (tasks.length) {
+    // Include the nearest topic even for a task below a note. Links can add other branches.
+    const of = id => [...new Set(assigned.get(id)).add(parents.get(id))].filter(topic => topic != null);
+    const { progress } = taskIndex(tasks, { children: Map.groupBy(nodes.values(), node => node.up), of });
+    for (const [id, [done, total, pending]] of progress) {
+      const node = nodes.get(id);
+      if (node) { node.open = total - done; node.pending += pending; }
+    }
+  }
+  return { nodes, parents, tasks: tasks.map(task => task.id).sort((a, b) => a - b) };
 }
 
 // ── The map ─────────────────────────────────────────────────
@@ -67,12 +77,13 @@ function include(box, { left, right, top, bottom }) {
 
 /**
  * Lays out one centre at (0, 0): the project, or the topic somebody went into. Around it lie its subtopics, closed,
- * and then its own entries, at most `size` at a time. `focus` is the topic or the entry somebody chose.
+ * and then its own entries, at most `size` at a time. `focus` determines the centre. The `anchor` keeps a
+ * particular card on the page even when it is a folded topic, or the page has room for more cards now.
  */
-export function layout(kids, focus = null, portrait = false, pages = new Map(), size = 12, hierarchy = indexHierarchy(kids)) {
+export function layout(kids, focus = null, portrait = false, pages = new Map(), size = 12, hierarchy = indexHierarchy(kids), anchor = focus) {
   const { nodes, parents, tasks } = hierarchy, core = nodes.get(focus) ?? nodes.get(parents.get(focus)) ?? nodes.get(null), center = core.id;
   const around = [...core.children, ...core.entries.map((id) => ({ id, leaf: true }))], count = Math.ceil(around.length / size);
-  const chosen = around.findIndex(({ id, leaf }) => leaf && id === focus);
+  const chosen = around.findIndex(({ id }) => id === anchor);
   const page = chosen < 0 ? Math.min(pages.get(center) ?? 0, Math.max(0, count - 1)) : Math.floor(chosen / size);
   const shown = around.slice(page * size, (page + 1) * size);
   const header = portrait ? 70 : 80, heightOf = ({ leaf }) => (leaf ? LEAF_H : header);
@@ -85,12 +96,11 @@ export function layout(kids, focus = null, portrait = false, pages = new Map(), 
     const point = { id, x, y, parent: nucleus ? node.up ?? null : center, side, vertical: portrait && !nucleus, ...(leaf ? { row: true, leaf, w: LEAF_W } : { nucleus }) };
     points.set(id, point);
     if (leaf) leaves.push({ ...point, top, end });
-    else cards.push({ ...node, ...point, header: height, top, end, closed: !nucleus, rows: [] });
+    else cards.push({ ...node, ...point, header: height, top, end, closed: !nucleus });
     include(bounds, { left: x - width / 2, right: x + width / 2, top, bottom: end });
   }
 
   put(core, 0, 0, 0);
-  cards[0].rows = shown.filter(({ leaf }) => leaf).map(({ id }) => id);
   if (count > 1) cards[0].pager = { page, pages: count };
 
   // Only the free span from the rim is stretched, never a node. Entries alone lie closer together.
@@ -121,7 +131,7 @@ export function layout(kids, focus = null, portrait = false, pages = new Map(), 
       top += height;
     });
   }
-  return { cards, leaves, points, bounds, order: [...points.keys()], portrait, center, tasks, full: fullSizes(points, portrait, header) };
+  return { cards, leaves, points, bounds, order: [...points.keys()], portrait, center, anchor: (around[chosen] ?? shown[0])?.id, tasks, full: fullSizes(points, portrait, header) };
 }
 
 /**

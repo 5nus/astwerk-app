@@ -2,10 +2,13 @@
 // requests sent so far, what a companion program reports, and tasks handed to
 // agents. Nothing here calls a model.
 import { randomUUID } from "node:crypto";
+import { overrides, withoutChoices } from "../shared/rules.mjs";
+import { adapted } from "./conventions.mjs";
 import { UserError } from "./errors.mjs";
 import { project as projectOf } from "./projects.mjs";
 import { skillCatalog } from "./skills.mjs";
 import { claimed, endClaim, endOf, isOpen, releaseOf, taskBasis, workState } from "./work.mjs";
+import { rulesOf } from "./work-rules.mjs";
 
 /** A run that takes longer has failed. */
 export const RUN_MS = 30 * 60_000;
@@ -106,13 +109,20 @@ function shortened(view) {
   return cut ? { ...short, truncated: true } : short;
 }
 
-/** What the person's settings add to a review packet. It guides the work and never grants anything. */
-export function assistantPacket(db, id, state, { manual, standard = false }) {
-  const { prompt, skills: chosen = [] } = state.assistant ?? {}, { native, review, skills } = skillCatalog(), told = ({ name, body }) => ({ name, text: body.slice(0, SKILL_TEXT) });
-  const guides = skills.filter(({ name }) => chosen.includes(name)).map(told), rules = manual && db.get("SELECT body FROM work_rules WHERE project_id = ? ORDER BY version DESC LIMIT 1", id)?.body;
+/**
+ * What the person's settings add to a review packet. It guides the work and
+ * never grants anything. A companion hands the packet to a model without any
+ * tools: how to write is the one part of the standard it can use, without the
+ * defaults the person's own rules replace.
+ */
+export function assistantPacket(db, id, state, { standard = false }) {
+  const { prompt, skills: chosen = [] } = state.assistant ?? {}, { core, skills } = skillCatalog(), told = ({ name, body }) => ({ name, text: body.slice(0, SKILL_TEXT) });
+  const rules = rulesOf(db, id).body, selected = skills.filter(({ name }) => chosen.includes(name));
+  const replaced = overrides([rules, prompt, ...selected.filter(({ origin }) => origin === "external").map((skill) => told(skill).text)].join("\n"));
+  const effective = (skill) => told(adapted(skill, replaced)), guides = selected.map(effective);
   const { task } = state.pending, delegation = task && state.delegations?.findLast((each) => each.task === task);
-  return { ...(prompt && { instructions: prompt }), ...(guides.length && { skills: guides }), ...(standard && { standard: [native, review].map(told) }),
-    ...(rules && { work_rules: rules.slice(0, 4000) }), ...(delegation && { task_result: shortened(delegationView(db, id, state, delegation)) }) };
+  return { ...(prompt && { instructions: prompt }), ...(guides.length && { skills: guides }), ...(standard && { standard: core.filter(({ name }) => name === "astwerk-writing").map(effective) }),
+    ...(rules && { work_rules: withoutChoices(rules) }), ...(delegation && { task_result: shortened(delegationView(db, id, state, delegation)) }) };
 }
 
 /** For the board: settings, companions, and the newest requests and delegations first. */

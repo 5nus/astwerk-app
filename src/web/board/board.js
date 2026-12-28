@@ -3,7 +3,7 @@
 // another page are drawn into it, so the camera, the focus and every movement
 // go on; only another middle, language or orientation brings a new one.
 import { byPosition } from "../../shared/vocabulary.mjs";
-import { $, $$, ACTIONS, S, SETTLE, actions, draw, fill, go, guard, html, hueOf, hydrate, isTopic, item, kids, language, lightChoice, loadThumbnails, moves, openDialog, publicView, references, t, touchApp, trail } from "../core.js";
+import { $, $$, ACTIONS, S, SETTLE, actions, assignments, draw, fill, go, guard, html, hueOf, hydrate, isTopic, item, kids, language, lightChoice, loadThumbnails, moves, openDialog, publicView, references, t, touchApp, trail } from "../core.js";
 import { here, openItem, part } from "../parts.js";
 import { showPlace } from "../shell/header.js";
 import { arrangeBar, compass, frame, inOrder, lay, roomNav, shells } from "./areas.js";
@@ -72,29 +72,45 @@ export function render(view) {
   Object.assign(state, { size, portrait, fresh: state.fresh || turned });
   spot = null;
   if (to) S.cursor = to.id;
-  const id = S.cursor, task = item(id)?.kind === "task", focus = !task ? id : same ? board.focus : null, changed = !same || !!to || id !== board.id;
+  const id = S.cursor, task = item(id)?.kind === "task", focus = !task ? id ?? S.focus : same ? board.focus : null, changed = !same || !!to || id !== board.id;
   const center = task && same ? board.map.center : centreOf(focus), stays = same && !turned && board.map.center === center;
   // News on the way to a new middle waits until that is reached.
   if (stays && !changed && board.passing && board.data !== data) { board.waiting = true; return; }
-  const inMap = !state.section && !["board", "landscape", "todo"].includes(state.framing), jump = !!to || (turned && inMap && id !== null) || (!same && (state.last ?? null) !== id);
+  // The new camera already fits the map on a turn. Keep it fitted while the browser settles
+  // the new height instead of starting another move to the centre.
+  const inMap = !state.section && !["board", "landscape", "todo"].includes(state.framing), jump = !!to || (turned && inMap && id !== center) || (!same && (state.last ?? null) !== id);
 
   // An entry opened from the map narrows the view to it. The view before that comes back once the entry is closed.
   const plain = stays && !to && !task && !state.section && state.framing !== "todo", opening = plain && !board.editing && S.open === id && !!board.map.points.get(id)?.leaf;
   const back = plain && (state.editorReturn ?? (opening && board.camera.snapshot()));
   delete state.editorReturn;
 
-  const known = same && board.data === data, hierarchy = known ? board.hierarchy : indexHierarchy(ordered), map = layout(ordered, focus, portrait, state.pages, size, hierarchy);
+  // Read the actual keyboard target just before drawing. An earlier focusin may already have been
+  // followed by a move to the editor, search or pager. A turn alone never replaces the anchor.
+  const keeping = same && !to && center === board.map.center && (!changed || (id === null && !item(board.id)));
+  const key = keeping && $(".board-key:focus-visible", board.stage), held = key ? idOf(key) : undefined;
+  // Search can skip the parent's page entirely. Find the topic we are leaving before laying it out.
+  const returning = same && id === center && center !== board.map.center && board.map.cards[0].parent === center;
+  const mark = to?.mark ?? (returning ? board.map.center : !changed ? board.mark : null);
+  const previous = keeping ? board.map.anchor : undefined;
+  const anchor = held != null && held !== center ? held : changed ? mark ?? undefined : turned ? previous : undefined;
+  const known = same && board.data === data, hierarchy = known ? board.hierarchy : indexHierarchy(ordered, assignments()), map = layout(ordered, focus, portrait, state.pages, size, hierarchy, anchor);
+  // Keep the reference through incidental redraws. Once the keyboard has left the card,
+  // a background edit must not follow it onto another page.
+  if (!anchor && map.points.has(previous)) map.anchor = previous;
+  map.mobilePages = portrait || touchApp;
   map.empty = data.items.every(({ kind }) => kind === "task");
   if (map.empty) Object.assign(map.bounds, { left: -150, right: 150, top: -136, bottom: 318 });
   if (map.cards[0].pager) state.pages.set(center, map.cards[0].pager.page);
   // arrange() sizes the objects it is given.
   const index = known && !turned && board.temporary === S.temporary && board.language === language() ? board.index : here.rooms.rooms({ portrait }), rooms = index.map((room) => ({ ...room })), missing = (name) => !rooms.some(({ key }) => key === name);
   if (state.section ? missing(state.section) : state.framing === "todo" && missing("todo")) { delete state.section; state.framing = "board"; }
-  arrange(map, rooms, { places: arrangement(project, portrait), saved: savedTodo(project, state), reveal: task && changed });
-  if (task && changed) keepTodo(project, state, rooms.find(({ key }) => key === "todo"), false);
+  const reveal = (task && changed) || to?.tasks;
+  arrange(map, rooms, { places: arrangement(project, portrait), saved: savedTodo(project, state), reveal });
+  if (reveal) keepTodo(project, state, rooms.find(({ key }) => key === "todo"), false);
 
   // The chosen entry stays where it is when others come before it.
-  const last = same ? board.map.points : null, was = same && !changed && !turned && last.get(id), is = map.points.get(id);
+  const at = held ?? id, last = same ? board.map.points : null, was = same && !changed && !turned && last.get(at), is = map.points.get(at);
   if (was && is) for (const axis of ["x", "y"]) state[axis] += (is[axis] - was[axis]) * growth(state.z) * map.areas[0].scale;
   const active = same ? changes(board.data.items, data.items, map.points) : new Set();
   // What is new unfolds, and goes on doing so when the map is drawn again meanwhile.
@@ -102,30 +118,35 @@ export function render(view) {
     if (!last?.has(key) && (!same || board.map.center === center)) born.set(key, now);
     return moves() && now - born.get(key) < 1000;
   };
-  const next = { project, data, state, map, hierarchy, index, focus, born, windowWidth: innerWidth, temporary: S.temporary, language: language() };
+  const next = { project, data, state, map, hierarchy, index, focus, mark, born, windowWidth: innerWidth, temporary: S.temporary, language: language() };
   if (stays && board.language === next.language) update(next, arrives);
   else build(view, next, arrives, to?.speed);
 
   const { stage, camera } = board, editing = S.open !== null;
   state.last = board.id = id;
   if (task && changed) furnished().task(id);
-  select(id);
-  if (to?.mark) { $(`.mnode[data-id="${to.mark}"]`, stage)?.classList.add("spot"); active.add(to.mark); }
+  select(mark && map.points.has(mark) ? mark : id);
+  if (mark && changed) active.add(mark);
   for (const key of active) pulse(stage, map.points, key);
   if (same && changed && !active.has(id)) pulse(stage, map.points, id);
 
   board.editing = editing;
+  if (to?.tasks && to.keyboard) board.focusTasks = true;
   if (back && !editing && !changed) camera.restore(back);
-  else if (task && (jump || changed)) camera.enter({ key: "todo" });
+  else if (to?.tasks || (task && (jump || changed))) camera.enter({ key: "todo" });
   // A new middle has just been framed.
   else if ((jump || (same && changed) || opening) && (opening || board.calm < performance.now())) {
-    if (id === null) camera.overview(to?.zoomOut);
+    if (id === null || (id === center && map.mobilePages && map.cards[0].pager)) camera.overview(to?.zoomOut);
     else if (isTopic(item(id))) camera.focus(id, same, to?.zoomOut);
-    else if (S.open === id && is?.leaf) camera.beside(id, same);
+    else if (S.open === id && map.points.get(id)?.leaf) camera.beside(id, same);
     else camera.reveal(id, true, same);
   }
   // It outlasts saving, and going from one entry of the map to the next.
   if (back && editing) state.editorReturn = back;
+  if (to?.keyboard && !to.tasks && mark) focusOn(mark);
+  else if (key && (document.activeElement === stage || document.activeElement === document.body)) {
+    focusOn(map.points.has(held) ? held : center);
+  }
 }
 
 /** Draws the map as it is now. What others have put on it stays. Says whether anything was different. */
@@ -212,6 +233,8 @@ function build(view, next, arrives, speed) {
 function arrived() {
   board.passing = null;
   furnished();
+  const key = $(".board-key:focus-visible", board.stage);
+  if (key) board.camera.reveal(idOf(key));
   if (board.waiting) { board.waiting = false; redraw(); }
 }
 function dismantle({ sprout, light, rooms, camera }) {
@@ -271,7 +294,7 @@ function dress(now = board.shown, before = now) {
   if (stage.dataset.framing !== framing) stage.dataset.framing = framing;
   draw($(".space-switch", stage), compass(map, framing));
   float("div", "arrange-bar", bar);
-  float("div", "topic-pages mobile-pages", map.portrait && map.cards[0].pager && pages(map.cards[0]));
+  float("div", "topic-pages mobile-pages", map.mobilePages && map.cards[0].pager && pages(map.cards[0]));
   const nav = float("nav", "room-nav", room && roomNav(map, room), "afterbegin");
   nav?.setAttribute("aria-label", t("Workspaces"));
   nav?.style.setProperty("--completion", areaOf("todo")?.progress ?? 0);
@@ -284,7 +307,13 @@ function dress(now = board.shown, before = now) {
     area.classList.toggle("reading", open || (flying && area.classList.contains("reading")));
     for (const piece of area.children) piece.inert = arranging && !piece.matches(".arrange-grip, .size-grip");
     // In the overview the name of a room is the one way in for the keyboard.
-    for (const body of $$(".library, .td-browser, .temp-list", area)) body.inert = arranging || !open;
+    for (const body of $$(".library, .td-browser, .temp-spaces, .temp-list", area)) body.inert = arranging || !open;
+  }
+  if (board.focusTasks && reading === "todo" && !flying) {
+    board.focusTasks = false;
+    if (document.activeElement === stage || document.activeElement === document.body) {
+      $(".reading .todo-title", stage)?.focus({ preventScroll: true });
+    }
   }
   if (room && room !== before.room && (before.room || before.flying) && moves()) turnTo(room, before.room);
   showPlace({ room: room || null, center: map.center, whole: !room && ["board", "landscape"].includes(framing), label: areaOf(room)?.label ?? "" });
@@ -319,7 +348,8 @@ export function focusOn(id) {
   const key = id !== undefined && $(`[data-key="${id ?? ""}"] .board-key`, board.stage);
   if (!key) return;
   key.focus({ preventScroll: true });
-  board.camera.reveal(id);
+  // Both maps share the same path until arrival. A second camera move would separate them.
+  if (!board.passing) board.camera.reveal(id);
 }
 export function changePage(page) {
   const { state, map: { center } } = board;
@@ -329,16 +359,16 @@ export function changePage(page) {
 }
 
 /** Shows an entry on the map, in the topic it belongs to. `out` never comes closer, `mark` lights up another entry, `speed` is what a gesture brings along. */
-export function showInTree(id, out = false, mark = null, speed = 0) {
-  spot = { id, zoomOut: out, mark, speed };
+export function showInTree(id, out = false, { mark, speed = 0, keyboard = false, tasks = false } = {}) {
+  spot = { id, zoomOut: out, mark, speed, keyboard, tasks };
   return go("tree", item(id)?.kind === "task" ? S.focus : centreOf(id));
 }
 /** Somebody zoomed onto a topic, or far out of the one in the middle. Only a gesture changes what the map stands on. */
 function zoomed(z, host, area, atEnd) {
   const { map, stage, calm } = board, scale = apparent(z) * map.areas[0].scale, card = host?.closest(".mnode:not(.center)");
   if (calm > performance.now() || stage.classList.contains("moving")) return;
-  if (card && scale >= DIVE) showInTree(idOf(card), false, null, 1.1);
-  else if (!host && area === "map" && map.center !== null && (atEnd || scale < RISE)) showInTree(map.cards[0].parent, true, null, 1.1);
+  if (card && scale >= DIVE) showInTree(idOf(card), false, { speed: 1.1 });
+  else if (!host && area === "map" && map.center !== null && (atEnd || scale < RISE)) showInTree(map.cards[0].parent, true, { speed: 1.1 });
 }
 /** The topic two maps have in common, and where it is on each: gone into it is a card of the outer one and the core of the inner one. Over several levels the branch that leads there takes its place. */
 function shared(before, after) {
@@ -385,10 +415,15 @@ function bindStage(stage) {
 
 Object.assign(ACTIONS, {
   node: (el) => showInTree(idOf(el)), fold: (el) => showInTree(idOf(el)), "topic-open": (el) => go("topic", idOf(el)),
-  "focus-root": () => showInTree(null), "go-out": () => showInTree(item(board.map.center)?.parent ?? null),
+  "focus-root": () => showInTree(null), "go-out": ({ dataset }) => showInTree(board.map.cards[0].parent, false, { keyboard: dataset.keyboard }),
   fit: () => board.camera.fit(), "map-home": () => board.camera.overview(), landscape: () => board.camera.landscape(), "board-all": () => board.camera.board(),
   "board-focus": () => { document.body.classList.toggle("immersive"); },
   "board-page": (el) => changePage(Number(el.dataset.page)),
+  "branch-tasks": (el) => {
+    const id = idOf(el);
+    Object.assign(board.state, { taskTopicOff: null, taskQuery: "", taskFamily: null, taskStatus: "open", taskView: { topic: id, mode: "list" } });
+    return showInTree(id, false, { tasks: true, keyboard: el.matches(":focus-visible") });
+  },
   "page-jump": guard(async () => {
     const { page, pages: count } = board.map.cards[0].pager, { stage } = board;
     const answer = await openDialog(html`<h2>${t("Choose page")}</h2><label class="field">${t("Page 1 to {pages}", { pages: count })}<input type="number" id="jump-number" min="1" max="${count}" required value="${page + 1}"></label>${actions(t("Show"))}`);

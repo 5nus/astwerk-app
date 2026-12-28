@@ -4,9 +4,9 @@ import { $, ACTIONS, account, api, connectionsAvailable, formatNumber, guard, ht
 import { installable, openInstall } from "./install.js";
 
 const KINDS = [["topic", msg("an area that holds entries together")], ["note", msg("Ideas, meeting notes and answers")], ["document", msg("A longer piece of writing")], ["source", msg("Website, article or file")],
-  ["task", msg("is in the to-do list")], ["decision", msg("What applies and why")], ["question", msg("still open")]];
+  ["task", msg("What is to be done, clarified or decided")]];
 const KEYS = () => [["?", t("This help page")], ["N", t("new entry")], [t("Ctrl K"), tc("feature", "Search")], ["1 2 3 4", t("Whiteboard, dashboard, control center, contents")], ["0", t("Fit area")], ["E", t("Edit text")], ["Esc", t("close")]];
-const SAY = [msg("Read my project in Astwerk and summarize where we stand."), msg("Save this decision and the reasoning behind it in Astwerk."), msg("Save the open questions from this conversation as tasks in Astwerk.")];
+const SAY = [msg("Read my project in Astwerk and summarize where we stand."), msg("Save in Astwerk what we have just settled, and why."), msg("Save what is still open after this conversation as tasks in Astwerk.")];
 /** A sentence to copy; the click is handled in input.js. */
 export const example = (text) => html`<pre class="copy example" tabindex="0" role="button" title="${t("Click to copy")}">${text}</pre>`;
 

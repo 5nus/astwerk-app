@@ -1,7 +1,9 @@
-// Sources and what rests on them, merging duplicates, and the person's own templates.
+// Sources, merging duplicates, and copies saved in older versions.
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import test from "node:test";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { astwerk, until } from "./page.mjs";
 
 /** A project with short ways to its entries, their sheets and the dialogs. */
@@ -111,92 +113,26 @@ test("details come from the web, and a better title is only offered", async (t) 
   await until(async () => (await entry(id)).title === "Roots & water");
 });
 
-test("evidence leads both ways, is removed with the keyboard and comes back", async (t) => {
-  const { page, open, add, show, board, sheet, toast, dialog, confirm, failed, gone, focused } = await desk(t), rows = dialog.locator(".pick:visible"), evidence = sheet.locator(".evidence");
-  const roots = await add("source", "Roots and water", { bibliography: { author: ["Tal, Eva"], issued: "2021" } }), note = await add("note", "A walk along the river"), finding = await add("finding", "Willows hold the bank");
-  await add("task", "No evidence for anything");
-  const supports = async () => (await board()).links.map(({ from, to, relation }) => `${from} ${relation} ${to}`).sort(), both = [`${roots} supports ${finding}`, `${note} supports ${finding}`].sort(), chip = evidence.getByRole("button", { name: "Roots and water", exact: true });
+test("what a source supports leads both ways, and such a link is taken away with the keyboard and comes back", async (t) => {
+  const { page, open, add, link, show, board, inSheet, sheet, toast, dialog, focused } = await desk(t), strip = sheet.locator(".link-strip button"), links = async () => (await board()).links.map(({ from, to, relation }) => `${from} ${relation} ${to}`);
+  const roots = await add("source", "Roots and water"), note = await add("note", "Willows hold the bank");
+  await link(roots, note);
   await open("dashboard");
-  await show(finding);
-  assert.match(await words(evidence), /^Supported by No evidence/);
-  await evidence.hover();
-  await evidence.locator('[data-act="ev-add"]').click();
-  assert.deepEqual(await rows.locator("b").allInnerTexts(), ["Roots and water", "A walk along the river"], "sources first, and nothing that supports nothing");
-  // Enter in the search chooses nothing yet, but leads to what was found.
-  await page.locator("#pick-filter").fill("tal");
+  await show(note);
+  assert.equal(await words(strip), "is supported by Roots and water");
+  await strip.focus();
   await page.keyboard.press("Enter");
-  assert.deepEqual([await rows.count(), await dialog.count()], [1, 1]);
-  await page.keyboard.press("Space");
-  await page.locator("#pick-filter").fill("");
-  await rows.nth(1).click();
-  // What was chosen outlasts a refusal.
-  await page.route("**/evidence", (route) => route.fulfill({ status: 409, json: { error: "The project has changed." } }), { times: 1 });
-  await confirm.click();
-  await failed.waitFor();
-  assert.equal(await dialog.locator(":checked").count(), 2);
-  await confirm.click();
-  await gone();
-  assert.deepEqual(await supports(), both);
-  await chip.waitFor();
-  assert.equal(await sheet.locator(".link-strip").count(), 0, "it is not listed twice");
-  // From the finding to its source, and from there back.
-  await chip.click();
-  await page.locator(`#editor[data-id="${roots}"] .link-strip button`, { hasText: "Willows hold the bank" }).click();
-  // An entry without a text opens ready to write.
-  await until(async () => (await focused()) === "ed-body");
-  await evidence.getByRole("button", { name: "Remove evidence “Roots and water”" }).focus();
+  await page.locator(`#editor[data-id="${roots}"] .link-strip button`, { hasText: "supportsWillows hold the bank" }).click();
+  await page.locator(`#editor[data-id="${note}"]`).waitFor();
+  await inSheet("Links …");
+  await dialog.getByRole("button", { name: "Unlink" }).focus();
   await page.keyboard.press("Enter");
-  await toast.getByText("Evidence removed").waitFor();
-  assert.deepEqual(await supports(), [`${note} supports ${finding}`]);
-  assert.equal(await focused(), "ev-add", "the keyboard stays where it was");
+  await toast.getByText("Link removed").waitFor();
+  assert.deepEqual([await links(), await strip.count()], [[], 0]);
+  assert.notEqual(await focused(), "body", "the keyboard stays with the entry");
   await toast.getByRole("button", { name: "Undo" }).click();
-  await chip.waitFor();
-  assert.deepEqual(await supports(), both);
-});
-
-test("an outdated entry names what replaced it, and Enter never takes that away", async (t) => {
-  const { page, open, add, show, change, entry, sheet, toast, dialog, confirm, failed } = await desk(t), evidence = sheet.locator(".evidence"), certainty = sheet.locator("#ev-certainty"), pick = (id) => dialog.locator(`[value="${id}"]`), choose = evidence.locator('[data-act="ev-successor"]');
-  // The sheet waits with every change as long as the cursor is in a text.
-  const assess = async (value) => { await certainty.focus(); await certainty.selectOption(value); };
-  const old = await add("finding", "Poplars hold the bank"), first = await add("finding", "Willows hold the bank"), second = await add("decision", "Plant alders");
-  await add("finding", "Wrong as well", { certainty: "outdated" });
-  await open("dashboard");
-  await show(old);
-  assert.equal(await choose.count(), 0);
-  // A refused assessment does not stay on the page as if it were saved.
-  await page.route("**/api/items/*", (route) => route.fulfill({ status: 500, json: { error: "No room left." } }), { times: 1 });
-  await assess("confirmed");
-  await toast.getByText("No room left.").waitFor();
-  assert.equal(await certainty.inputValue(), "");
-  await assess("outdated");
-  await choose.click();
-  assert.deepEqual((await dialog.locator(".pick b").allInnerTexts()).sort(), ["Plant alders", "Willows hold the bank"], "neither itself nor what is outdated too");
-  assert.equal(await dialog.getByRole("button", { name: "Remove reference" }).count(), 0);
-  await pick(first).check();
-  // What was chosen outlasts a change by somebody else.
-  await change(old, { body: "No longer." });
-  await confirm.click();
-  await failed.getByText("has changed in the meantime").waitFor();
-  await confirm.click();
-  await evidence.getByRole("button", { name: "Willows hold the bank" }).waitFor();
-  assert.equal((await entry(old)).successor, first);
-  // Another one, with the keyboard alone.
-  await choose.click();
-  await pick(second).focus();
-  await page.keyboard.press("Space");
-  await page.keyboard.press("Enter");
-  await evidence.getByRole("button", { name: "Plant alders" }).waitFor();
-  assert.equal((await entry(old)).successor, second);
-  // The one that replaces it knows, too.
-  await evidence.getByRole("button", { name: "Plant alders" }).click();
-  await page.locator(`#editor[data-id="${second}"]`).waitFor();
-  assert.match(await words(evidence), /Replaced Poplars hold the bank$/);
-  await evidence.getByRole("button", { name: "Poplars hold the bank" }).click();
-  await page.locator(`#editor[data-id="${old}"]`).waitFor();
-  await choose.click();
-  await dialog.getByRole("button", { name: "Remove reference" }).click();
-  await evidence.getByText("No successor specified").waitFor();
-  assert.equal((await entry(old)).successor ?? null, null);
+  await strip.waitFor();
+  assert.deepEqual(await links(), [`${roots} supports ${note}`]);
 });
 
 test("the overview narrows sources, keeps filters and forgets choices that are gone", async (t) => {
@@ -219,7 +155,7 @@ test("the overview narrows sources, keeps filters and forgets choices that are g
   assert.equal(await count.innerText(), "3 of 3 Sources");
   await by("files").uncheck();
   await by("gaps").selectOption("missing");
-  assert.equal(await words(dialog.locator(".src-list")), "Banks 2021 · Report · Research & sources Author Unknown");
+  assert.equal(await words(dialog.locator(".src-list")), "Banks 2021 · Report Author Unknown");
   // Enter saves the filter under its name and closes nothing.
   await name.fill("Gaps");
   await name.press("Enter");
@@ -291,11 +227,11 @@ test("what the overview shows is exported as BibTeX and as CSL-JSON", async (t) 
 
 test("two entries become one with everything that points to them, and two again", async (t) => {
   const { page, call, open, add, link, show, board, inSheet, dialog, sheet, toast } = await desk(t);
-  const kept = await add("finding", "Heat pump in an old house", { body: "Works with large radiators and a low flow temperature." }), other = await add("finding", "Heat pump in an old house", { body: "Works with large radiators and a low flow temperature. Insulate the top floor first." });
-  const source = await add("source", "Field study"), below = await add("note", "Measured in winter", { parent: other }), told = await add("note", "Told", { body: `See [[#${other}]].` }), old = await add("finding", "Gas is cheaper", { certainty: "outdated", successor: other });
+  const kept = await add("note", "Heat pump in an old house", { body: "Works with large radiators and a low flow temperature." }), other = await add("note", "Heat pump in an old house", { body: "Works with large radiators and a low flow temperature. Insulate the top floor first." });
+  const source = await add("source", "Field study"), below = await add("note", "Measured in winter", { parent: other }), told = await add("note", "Told", { body: `See [[#${other}]].` });
   await link(source, other);
   const [near, there] = await project(call, "Neighbours", { kind: "note", title: "From next door", body: `Look at [[#${other}]] and [[#${other}]].` });
-  const state = async () => { const { items, links } = await board(), [{ body }] = (await board(near)).items; return { body, links: links.map(({ from, to, relation }) => `${from} ${relation} ${to}`).sort(), items: items.map(({ id, title, body, parent, successor }) => ({ id, title, body, parent, successor })).sort((a, b) => a.id - b.id) }; };
+  const state = async () => { const { items, links } = await board(), [{ body }] = (await board(near)).items; return { body, links: links.map(({ from, to, relation }) => `${from} ${relation} ${to}`).sort(), items: items.map(({ id, title, body, parent }) => ({ id, title, body, parent })).sort((a, b) => a.id - b.id) }; };
   const before = await state(), of = ({ items }, id) => items.find((each) => each.id === id);
   await open("dashboard");
   await show(kept);
@@ -317,7 +253,7 @@ test("two entries become one with everything that points to them, and two again"
   const after = await state();
   assert.equal(of(after, other), undefined);
   assert.match(of(after, kept).body, /^Works with large [^]*Heat pump in an old house[^]*Insulate the top floor first\.$/);
-  assert.deepEqual([of(after, below).parent, of(after, told).body, of(after, old).successor, after.links, after.body], [kept, `See [[#${kept}]].`, kept, [`${source} supports ${kept}`], `Look at [[#${kept}]] and [[#${kept}]].`]);
+  assert.deepEqual([of(after, below).parent, of(after, told).body, after.links, after.body], [kept, `See [[#${kept}]].`, [`${source} supports ${kept}`], `Look at [[#${kept}]] and [[#${kept}]].`]);
   assert.equal(await sheet.getAttribute("data-id"), String(kept));
   await toast.getByRole("button", { name: "Undo" }).click();
   await toast.getByText("Merge undone").waitFor();
@@ -327,7 +263,7 @@ test("two entries become one with everything that points to them, and two again"
 
 test("choices of a comparison outlast a conflict, and Enter merges instead of linking", async (t) => {
   const { page, call, open, add, show, change, entry, board, inSheet, dialog, toast } = await desk(t), compare = dialog.getByRole("button", { name: "Compare" }), merge = dialog.getByRole("button", { name: "Merge", exact: true }), swap = dialog.getByRole("button", { name: "Swap direction" });
-  const gate = await add("decision", "Gate made of wood", { body: "Oak.", status: "open" }), other = await add("decision", "Gate made of metal", { body: "Steel.", certainty: "confirmed" }), inner = await add("decision", "Which hinges", { parent: gate });
+  const gate = await add("task", "Gate made of wood", { body: "Oak.", url: "https://example.org/oak" }), other = await add("task", "Gate made of metal", { body: "Steel.", url: "https://example.org/steel" }), inner = await add("task", "Choose hinges", { parent: gate });
   await change(other, { status: "done" });
   const [near] = await project(call, "Neighbours", { kind: "note", title: "From next door", body: `[[#${other}]]` });
   await open("dashboard");
@@ -335,12 +271,12 @@ test("choices of a comparison outlast a conflict, and Enter merges instead of li
   await inSheet("Merge with …");
   await dialog.locator(`[value="${other}"]`).first().check();
   await compare.click();
-  assert.match(await words(dialog.locator(".mg-plan")), /Because the address, file, details, assessment or a direct link differs, it is also kept as a sub-entry\./);
-  const title = dialog.getByRole("radio", { name: "Gate made of metal" }), status = dialog.getByRole("radio", { name: "decided" }), reference = dialog.getByRole("checkbox", { name: /Neighbours/ });
+  assert.match(await words(dialog.locator(".mg-plan")), /Because the address, file or details differ, it is also kept as a sub-entry\./);
+  const title = dialog.getByRole("radio", { name: "Gate made of metal" }), status = dialog.getByRole("radio", { name: "done" }), reference = dialog.getByRole("checkbox", { name: /Neighbours/ });
   await title.check();
   await status.check();
   await reference.check();
-  await change(inner, { title: "Which hinges fit" });
+  await change(inner, { title: "Choose hinges that fit" });
   await merge.click();
   await dialog.getByText("The project has changed in the meantime.").waitFor();
   assert.deepEqual([await title.isChecked(), await status.isChecked(), await reference.isChecked()], [true, true, true]);
@@ -398,64 +334,48 @@ test("duplicates are listed, related entries only on request, and a new one is n
   assert.match(await words(dialog.locator(".mg-verdict")), /Same title/);
 });
 
-test("own templates are saved, offered, renamed and deleted, and a refused name can be corrected", async (t) => {
-  const { page, base, call, open, add, show, inProject, inSheet, dialog, confirm, failed, gone, toast } = await desk(t), name = page.locator("#tpl-name"), templates = () => call("GET", "/api/templates");
-  const minutes = await add("document", "Minutes", { body: "## Present\n\n## Decided\n" });
-  await add("note", "Buy oak boards");
+test("New uses text labels only, for five kinds of entries, and never offers templates", async t => {
+  const { page, open, dialog, add, show, base } = await desk(t);
+  const doc = await add("document", "Minutes", { body: "The club chose oak boards." });
   await open("dashboard");
-  await inProject("Save as template…");
-  assert.equal(await name.inputValue(), "Garden");
-  await page.locator("#tpl-contents").check();
-  await page.keyboard.press("Enter");
-  await toast.getByText("Saved as template “Garden”").waitFor();
-  assert.deepEqual((await templates()).map(({ name, kind, contents }) => [name, kind, contents]), [["Garden", "project", true]]);
-  // The name is taken, then it is empty: what was entered stays.
-  await inProject("Save as template…");
-  await confirm.click();
-  await failed.waitFor();
-  assert.equal(await name.inputValue(), "Garden");
-  await name.fill("   ");
-  await confirm.click();
-  await until(async () => (await failed.count()) === 1 && (await name.inputValue()) === "   ");
-  await name.fill("Only the topics");
-  await confirm.click();
-  await gone();
-  await show(minutes);
-  await inSheet("Save as template…");
-  await confirm.click();
-  await toast.getByText("Saved as template “Minutes”").waitFor();
-  // They stand among the others where something new begins.
+  await page.keyboard.press("n");
+  await dialog.locator(".k-document").click();
+  assert.equal(await dialog.locator(".kind-opt input").count(), 5);
+  assert.equal(await dialog.locator(".kind-opt svg, #nw-template").count(), 0);
+  await page.keyboard.press("Escape");
+  await page.locator('[data-act="project-menu"]').click();
+  assert.equal(await page.locator('#menu [data-act^="template-"]').count(), 0);
+  await page.keyboard.press("Escape");
+  await show(doc);
+  await page.locator('[data-act="ed-menu"]').click();
+  assert.equal(await page.locator('#menu [data-act^="template-"]').count(), 0);
+  await page.keyboard.press("Escape");
   await page.locator('[data-act="new-project"]').first().click();
-  const structure = page.locator("#np-structure");
-  await structure.locator('optgroup[label="Your templates"] option').first().waitFor({ state: "attached" });
-  assert.deepEqual((await structure.locator('optgroup[label="Your templates"] option').allTextContents()).sort(), ["Garden", "Only the topics"]);
+  assert.deepEqual(await page.locator("#np-structure option").allTextContents(), ["Start blank", "Garden"]);
   await page.keyboard.press("Escape");
   await page.goto(base + "/#/settings");
-  const card = page.locator('[data-section="templates"]'), row = (text) => card.locator(".data-row", { hasText: text });
-  assert.match(await words(row("Garden")), /^Garden ?Project with entries · \d+ entries Rename Delete$/);
-  await page.setViewportSize({ width: 390, height: 844 });
-  const garden = row("Garden");
-  const nameBox = await garden.locator("b").boundingBox(), info = await garden.locator("small").boundingBox(), actions = await garden.locator(".row-btns").boundingBox();
-  assert.ok(nameBox.width > 110 && info.y >= nameBox.y + nameBox.height - 1);
-  assert.ok(actions.x >= info.x + info.width - 1 || actions.y >= info.y + info.height - 1, "buttons fit beside or below the description");
-  assert.ok(actions.x >= 0 && actions.x + actions.width <= 390);
-  await row("Only the topics").getByRole("button", { name: "Rename" }).click();
-  await name.fill("Garden");
-  await name.press("Enter");
-  await failed.waitFor();
-  await name.fill("Bare bones");
-  await name.press("Enter");
-  await row("Bare bones").waitFor();
-  await row("Minutes").getByRole("button", { name: "Delete" }).click();
+  await page.locator(".preferences").waitFor();
+  assert.equal(await page.locator('[data-section="templates"], [data-section="legacy-copies"]').count(), 0);
+});
+
+test("copies saved by an older version can still be downloaded and deliberately removed", async t => {
+  const { app, page, project, base, dialog, call } = await desk(t);
+  const db = new DatabaseSync(path.join(app.dir, "astwerk.db"));
+  try {
+    db.prepare("INSERT INTO templates(kind, name, source_project, content, created_at, updated_at) VALUES ('document','Minutes',?,?, 'x','x')")
+      .run(project, JSON.stringify({ body: "An earlier decision" }));
+  } finally { db.close(); }
+  await page.goto(base + "/#/settings");
+  const copies = page.locator('[data-section="legacy-copies"]');
+  const [file] = await Promise.all([page.waitForEvent("download"), copies.getByText("Download JSON").click()]);
+  assert.equal(JSON.parse(await fs.readFile(await file.path(), "utf8")).content.body, "An earlier decision");
+  await copies.getByText("Delete").click();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  assert.equal((await call("GET", "/api/templates")).length, 1);
+  await copies.getByText("Delete").click();
   await dialog.getByRole("button", { name: "Delete" }).click();
-  await row("Minutes").waitFor({ state: "detached" });
-  // Somebody else was faster: that is said, and the card shows what there is.
-  const [{ id, revision }] = (await templates()).filter(({ name }) => name === "Garden");
-  await call("PATCH", `/api/templates/${id}`, { name: "Allotment", expected_revision: revision });
-  await row("Garden").getByRole("button", { name: "Delete" }).click();
-  await dialog.getByRole("button", { name: "Delete" }).click();
-  await row("Allotment").waitFor();
-  assert.deepEqual((await templates()).map(({ name }) => name).sort(), ["Allotment", "Bare bones"]);
+  await copies.waitFor({ state: "detached" });
+  assert.equal((await call("GET", "/api/templates")).length, 0);
 });
 
 test("names, dates and addresses are shown the way they are meant, in every language", async (t) => {
@@ -473,10 +393,10 @@ test("names, dates and addresses are shown the way they are meant, in every lang
 });
 
 test("on a phone nothing spills out and every way is there without a pointer", async (t) => {
-  const { page, open, add, link, show, inProject, dialog, sheet } = await desk(t, { phone: true }), long = "A remarkably long title that fits on no single line of any list and has to wrap or be cut";
-  const source = await add("source", long, { bibliography: { type: "book", author: ["Tal, Eva"], publisher: "Forest Press" } }), finding = await add("finding", `Why? ${long}`, { certainty: "outdated" });
-  await add("decision", long);
-  await link(source, finding);
+  const { page, open, add, link, show, inProject, inSheet, dialog, sheet } = await desk(t, { phone: true }), long = "A remarkably long title that fits on no single line of any list and has to wrap or be cut";
+  const source = await add("source", long, { bibliography: { type: "book", author: ["Tal, Eva"], publisher: "Forest Press" } }), note = await add("note", `Why? ${long}`);
+  await add("task", long);
+  await link(source, note);
   for (let k = 0; k < 2; k++) await add("note", long, { body: "The same." });
   const fits = async () => { await dialog.waitFor(); return page.evaluate(() => { const dialog = document.querySelector("#dialog"); return document.documentElement.scrollWidth <= innerWidth && dialog.scrollWidth <= dialog.clientWidth; }); };
   await open("dashboard");
@@ -485,8 +405,8 @@ test("on a phone nothing spills out and every way is there without a pointer", a
   await sheet.locator('[data-act="src-edit"]').click();
   assert.equal(await fits(), true, "details");
   await page.keyboard.press("Escape");
-  await show(finding);
-  await sheet.locator('[data-act="ev-successor"]').click();
+  await show(note);
+  await inSheet("Links …");
   assert.equal(await fits(), true, "choosing");
   await page.keyboard.press("Escape");
   await sheet.locator('[data-act="close-editor"]').click();

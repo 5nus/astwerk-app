@@ -359,6 +359,12 @@ test("both setups pending after restart: web chat links and pasting still work w
   assert.match(await card("claude-desktop").innerText(), /Erweiterungen → Verwalten[^]*Astwerk\.mcpb/);
   assert.equal(await page.locator("[data-again]").count(), 0);
   const web = page.locator("[data-section=browser]"), opened = [];
+  assert.equal(await page.locator(".set-index button").first().getAttribute("data-key"), "direct");
+  assert.equal(await page.locator(".set-card[data-section]").first().getAttribute("data-section"), "direct");
+  assert.ok(!await web.locator(".chat-steps").isVisible());
+  assert.ok(await web.locator("[data-act=browser-paste]").isVisible());
+  await page.locator(".set-index [data-key=browser]").click();
+  await web.locator(".chat-steps").waitFor();
   await context.route(/^https:\/\//, route => {
     opened.push([route.request().url(), route.request().headers().referer]);
     return route.fulfill({ contentType: "text/html", body: "<p>Example chat</p>" });
@@ -387,7 +393,7 @@ test("both setups pending after restart: web chat links and pasting still work w
   assert.deepEqual((await call("GET", "/api/connect")).grants, []);
 });
 
-test("who chooses an app on this computer at the start lands at these apps, not at the web chats above them [B165]", async t => {
+test("who chooses an app on this computer at the start lands at these apps, not at the web chats [B165]", async t => {
   const { base, card, page } = await connections(t, { start: true, apps: [".cursor"] });
   await page.goto(base);
   await page.getByRole("button", { name: "Choose an app on this computer" }).click();

@@ -22,10 +22,11 @@ const CODES = /\b(?:EACCES|EBUSY|ECONNREFUSED|ECONNRESET|EEXIST|EIO|EISDIR|EMFIL
 const known = (message) => (KNOWN.some((pattern) => pattern.test(message)) ? message : null);
 /** Where a line of a stack points to, as a path inside of Astwerk. */
 function placeIn(line) {
-  const [, file, row, column] = /([\w@.+~%-]+(?:[/\\][\w@.+~%-]+)*\.m?js):(\d+):(\d+)/.exec(line) ?? [];
+  const [, origin, file, row, column] = /(?:(astwerk:\/\/app|https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):\d+)\/)?([\w@.+~%-]+(?:[/\\][\w@.+~%-]+)*\.m?js):(\d+):(\d+)/.exec(line) ?? [];
   if (!file) return null;
-  const path = file.replaceAll("\\", "/"), [, own] = /^.*app\.asar\/(.+)$/.exec(path) ?? /^.*\/((?:src|bin)\/.+)$/.exec(`/${path}`) ?? /^(?:app|\d+)\/(.+)$/.exec(path) ?? [];
-  return `${own ?? path.split("/").at(-1)}:${row}:${column}`;
+  // A checkout in /app or a numbered directory is a file path, not a browser origin.
+  const path = file.replaceAll("\\", "/"), [, own] = /^.*app\.asar\/(.+)$/.exec(path) ?? /^.*\/((?:src|bin)\/.+)$/.exec(`/${path}`) ?? [];
+  return `${origin ? path : own ?? path.split("/").at(-1)}:${row}:${column}`;
 }
 export function describeProblem(problem) {
   if (!(problem instanceof Error)) {

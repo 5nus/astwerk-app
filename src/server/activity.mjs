@@ -71,8 +71,8 @@ const CHANGE = { created: "angelegt", updated: "geändert", deleted: "entfernt",
   "project-created": "Projekt angelegt", "project-renamed": "Projekt umbenannt", "project-trashed": "Projekt in den Papierkorb gelegt", "project-restored": "Projekt wiederhergestellt" };
 const STATE = { done: "erledigt", open: "offen", active: "in Arbeit" };
 const OUTCOME = { ok: "erfolgreich", error: "fehlgeschlagen", preview: "Vorschau" };
-function changeText({ op, item_id: item, title, kind, status, fields }) {
-  const state = status === "done" && kind === "decision" ? "entschieden" : STATE[status];
+function changeText({ op, item_id: item, title, status, fields }) {
+  const state = STATE[status];
   return [CHANGE[op] ?? op, item && `#${item}`, title && plain(title), state, JSON.parse(fields).filter((field) => field !== "status" || !state).join(", ")].filter(Boolean).join(" ");
 }
 function eventLine(db, project, event, told) {
@@ -84,7 +84,7 @@ function eventLine(db, project, event, told) {
   const what = data.journal ? "Tagebuch gepflegt" : event.changed ? "Projekt aktualisiert" : "kein Projektinhalt geändert";
   const fallback = [data.items?.slice(0, 3).map((id) => `#${id}`).join(" "), what].filter(Boolean).join(" ");
   return `- ${[`E${event.id} · ${event.operation}${data.view ? `/${plain(data.view)}` : ""} (${OUTCOME[event.outcome]}) · V${event.version ?? "?"}`,
-    (data.outcomeNote ? plain(`${data.outcomeNote.stage} · ${data.outcomeNote.text}`) : details || fallback) + (data.changeCount > 3 ? " …" : ""),
+    (data.outcomeNote ? plain(data.outcomeNote.text) : details || fallback) + (data.changeCount > 3 ? " …" : ""),
     data.purpose || data.reason ? `Clientangabe „${plain(data.purpose ?? "Zweck unbekannt")} – ${plain(data.reason ?? "Grund unbekannt")}“` : "Zweck und Grund unbekannt"].join(" · ")}`;
 }
 
@@ -94,10 +94,9 @@ export function summary(db, id) {
   const { entries, tasks, done } = db.get(`SELECT count(*) AS entries, count(*) FILTER (WHERE kind = 'task') AS tasks, count(*) FILTER (WHERE kind = 'task' AND status = 'done') AS done
     FROM items WHERE project_id = ? AND deleted IS NULL`, id);
   const lines = [`# ${plain(name)} · Stand R${rev}`, "", "Auswahl der jüngsten Änderungen und Zugriffe. E = Ereignis, V = Inhaltsversion.", `${entries} Einträge · ${done} von ${tasks} Aufgaben erledigt`];
-  for (const [title, kind, finished] of [["Entschieden", "decision", 1], ["Vorgeschlagen", "decision", 0], ["Offene Aufgaben", "task", 0], ["Offene Fragen", "question", 0]]) {
-    const rows = db.all(`SELECT id, title, status, certainty FROM items WHERE project_id = ? AND deleted IS NULL AND kind = ? AND (status IS 'done') = ?
-      AND certainty IS NOT 'outdated' ORDER BY id DESC LIMIT 7`, id, kind, finished);
-    lines.push("", `## ${title}`, ...rows.slice(0, 6).map((row) => `- #${row.id} ${plain(row.title)}${row.status === "active" ? " (in Arbeit)" : ""}${row.certainty === "uncertain" ? " (unsicher)" : ""}`));
+  for (const [title, finished, order] of [["Offene Aufgaben", 0, "id"], ["Zuletzt erledigt", 1, "updated_at"]]) {
+    const rows = db.all(`SELECT id, title, status FROM items WHERE project_id = ? AND deleted IS NULL AND kind = 'task' AND (status = 'done') = ? ORDER BY ${order} DESC, id DESC LIMIT 7`, id, finished);
+    lines.push("", `## ${title}`, ...rows.slice(0, 6).map((row) => `- #${row.id} ${plain(row.title)}${row.status === "active" ? " (in Arbeit)" : ""}`));
     if (!rows.length) lines.push("Keine erfasst.");
     if (rows.length > 6) lines.push("- Weitere Einträge im Projekt");
   }

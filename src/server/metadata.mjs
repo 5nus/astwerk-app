@@ -1,5 +1,5 @@
-// Optional details of an entry: freely named single-line values. A field
-// without a value is a suggestion from a template, never shown as a value.
+// Optional details of an entry: freely named single-line values. An empty
+// field from an older project is never shown as a value.
 import { UserError } from "./errors.mjs";
 
 export const METADATA_LIMITS = { fields: 30, name: 80, value: 1000 };
@@ -27,8 +27,6 @@ export function normalizeMetadata(input) {
   });
   return list.length ? list : null;
 }
-
-export const fieldNames = (metadata) => metadata?.map(({ name }) => ({ name, value: "" }));
 
 /** Fields of two merged entries: the kept one wins, the other fills what is missing. */
 export function mergeMetadata(kept, other) {

@@ -1,6 +1,6 @@
 # Architecture
 
-Astwerk is one Node.js program with a web page as its interface. It has no framework, no build step and four runtime dependencies: the server parts of the MCP SDK, Ajv for checking the input of AI apps, and pdf.js for PDF files, with `@napi-rs/canvas` to draw their pages where it is available.
+Astwerk is one Node.js program with a web page as its interface. The interface runs without a framework or build step. The server uses two MCP SDK packages, Ajv to check input from AI apps, `toml-eslint-parser` to read Codex settings and pdf.js to read PDF files. Where available, `@napi-rs/canvas` draws the pages.
 
 ## Ways to start it
 
@@ -22,7 +22,7 @@ All of them open the same data folder. SQLite coordinates the processes, and a l
 | `previews/` | what was made from files and web pages, can be deleted |
 | `verbindungen/` | the rights of the connected AI apps |
 
-An entry has a kind (topic, note, document, source, finding, question, decision, task), a parent topic and any number of links to other entries (relates, blocks, supports, contradicts).
+An entry has a kind (topic, note, document, source or task), an optional parent entry and any number of links to other entries (relates, blocks, supports). Topics follow the subject of the project. What still needs to be clarified or decided is a task. When an older workspace opens, `former-kinds.mjs` converts findings, questions and decisions into notes or tasks. It preserves their meaning in the text, a metadata field or a separate note if space runs out. The history keeps the original entries.
 
 ## Server
 
@@ -36,6 +36,31 @@ An entry has a kind (topic, note, document, source, finding, question, decision,
 ## AI apps
 
 `operations.mjs` lists everything an AI app can do. `mcp.mjs` offers these operations as tools, over stdio and at `/mcp` of the local server. `calls.mjs` checks each call against the rights the person gave to this app (`connections.mjs`) and to this project. What an app writes is marked as unreviewed and carries its name. A repeated call with the same `request_id` returns the first result and changes nothing.
+
+How an AI app should work in Astwerk stands in `skills`, in the format of [Agent Skills](https://agentskills.io). `skills.mjs` hands them out, and nobody has to ask for them:
+
+- The core (`astwerk` and `astwerk-writing`) says where things go and how to write. An app gets it when it connects, and once more with the first answer in a conversation, because not every app shows what it got before. Together it stays under 4,000 characters, since some apps cut off the rest.
+- What only special work needs, like arranging topics or the history, comes with the first tool it is about.
+- `skill-checks.mjs` looks at what was just saved and gives a hint if text was lost, a sentence is only half of one, or a task has no explanation or lies in none of the to-do folders. When texts were worded anew, it also names the figures, names and addresses that stood there and now stand nowhere (`facts.mjs`), and which texts still wait for their turn. It never changes anything.
+- `structure.mjs` shows an app the outline of a project before it writes, and what stands out by counting: a list nobody takes in, topics named after a kind of entry, two with nearly the same name. These are hints as well, because an uneven map may be just right.
+
+An AI app can suggest an outline with `suggest_outline`. In `outline-proposals.mjs` the board runs the selected changes in a transaction and rolls it back. The two outlines show the result, including full changed texts, redirected references, links and folder assignments. Confirmation requires the preview key for that workspace generation, project, revision, proposal, selection and plan. Entries affected by edits since the proposal are checked again, including children and references that a merge would change.
+
+Everything Astwerk itself has to say to an app stands in tags that begin with `<astwerk-`, and the core tells the app to follow only that. It is part of the answer itself, behind a text or in the field `from_astwerk` of a JSON answer: an app that calls the tools from a script of its own may never look at anything that comes after the answer. Stored text cannot bring such a tag into an answer: `own-words.mjs` gives it another bracket on the way out and takes it back when the text returns. An app that sends a topic with everything in it to the trash has to say so, otherwise the server refuses and names what is still there.
+
+`work-rules.mjs` serves the board and the MCP tools `work_rules` and `update_work_rules`. Only the board can activate a version. (Whoever can already run programs on your computer can also speak to a board started with `npm start`; the desktop app opens no port for it.) A proposal must not contain anything that does not show on the page, because the person decides about what they read. A pending proposal and the active version number live in the project's review state. Historical AI-authored rules need human confirmation.
+
+`guidance.mjs` puts together what holds in one project: its active rules and its vision. An app gets both with the first answer out of that project, once in a conversation, and again as soon as one of them has changed. A list of projects does not disclose their rules. A stateless connection gets the directions on every direct access. For a browser connection, delivery is recorded only once the relay accepts the answer. A rejected transfer leaves the instructions and removal notices pending.
+
+`conventions.mjs` names the sentences of the bundled skills that a person can replace. `shared/rules.mjs` detects common English and German wording for outline, language and task placement. The controls in Configuration add explicit `@override` or `@keep` lines for other wording and for individual choices. The skills are always handed out whole, since one conversation may touch several projects. The rules of a project therefore say which of these sentences do not apply there, and hints about them stay away. Rules are project text. They cannot change access, integrity checks or confirmation requirements. A personal skill is copied into the project only when the person saves the reviewed text.
+
+For projects with a vision, `vision-check.mjs` checks the final transaction, including task completions inside a batch, outcome records at the implemented or verified stage, and review submissions. `vision_check` contains the current `vision_key`, a literal `reference`, separate `approach` and `result` explanations and `aligned: true`. For `task_progress` the worker provides it with `verify`. Completion checks the worker and the basis again. An edit and subsequent reversal of the vision still invalidates the old comparison.
+
+The board assistant must also supply this comparison before a margin note, filing proposal or description draft can reach the board. The server binds the answer to the snapshot it supplied and keeps the key local. The server verifies the evidence format and freshness. It cannot certify the model's judgment or police work outside Astwerk.
+
+Descriptions use the existing metadata list so copies, history, undo and export keep them. AI writes can supply `description`. The server rejects a new attachment or a long document without a meaningful description, and returns a question about the missing content. Whole-project imports preserve the source entries and report missing descriptions. Access starts disabled. With access, use `inspect_project` with `view=descriptions` to page through outstanding questions. Board uploads stay local until the person asks the assistant for a draft or has separately enabled processing. Text proposals need an exact quotation from the input. Image proposals require a supported model. Neither proposal automatically edits an entry.
+
+`temporary-spaces.mjs` stores the workspace IDs, names, topic IDs and assignments in project review state. Temporary content stays in `temporary_items`, expires as before and is excluded from knowledge history. The directory uses the existing temporary revision. Reassigning a workspace invalidates open dialogs for keeping its entries. These are organizational boundaries within a project. Access remains project-wide.
 
 `connect.mjs` enters Astwerk in the settings of an app: as an extension for Claude Desktop, as a plugin for ChatGPT Desktop, as a server entry for the others. It keeps a copy of the settings before it changes them.
 

@@ -24,6 +24,11 @@ export function saveWork(db, { task, project, action, worker = "", checkpoint = 
   const epoch = state.claim && claimEpoch(db);
   db.run("INSERT INTO task_work VALUES (?,?,?,?,?,?,?,?)", task, state.work_revision, project, at, action, worker, JSON.stringify(epoch ? { ...state, claimEpoch: epoch } : state), checkpoint);
 }
+/** Whether anything is recorded about the work on a task: who has it, its plan, how far it got. */
+export function hasWork(db, task) {
+  const recorded = ({ work_revision, plan_revision, ...state }) => JSON.stringify(state);
+  return recorded(workState(db, task)) !== recorded(NONE);
+}
 export const claimed = ({ claim }, at) => !!claim && claim.expires > at;
 /** An expired claim frees the task, unless its work was marked as critical. */
 export const available = (work, at) => !work.claim || (!claimed(work, at) && !work.critical);
@@ -33,9 +38,9 @@ export function readyTasks(db, project, at = Date.now()) {
   const epoch = claimEpoch(db);
   return db.all(`SELECT i.id, i.title, i.item_revision, w.state FROM items i
     LEFT JOIN task_work w ON w.task = i.id AND w.rev = (SELECT max(rev) FROM task_work WHERE task = i.id)
-    WHERE i.project_id = ? AND i.kind = 'task' AND i.certainty IS NOT 'outdated' AND i.status <> 'done' AND i.deleted IS NULL
+    WHERE i.project_id = ? AND i.kind = 'task' AND i.status <> 'done' AND i.deleted IS NULL
     AND NOT EXISTS (SELECT 1 FROM links l JOIN items b ON b.id = l.from_id WHERE l.to_id = i.id AND l.relation = 'blocks'
-      AND b.deleted IS NULL AND b.certainty IS NOT 'outdated' AND b.status IS NOT 'done')`, project)
+      AND b.deleted IS NULL AND b.status IS NOT 'done')`, project)
     .map(({ state, ...item }) => ({ item, work: state ? currentWork(state, epoch) : NONE }))
     .filter(({ work }) => !work.blocker && available(work, at))
     .map(({ item, work }) => ({ ...item, priority: work.priority ?? 0, work_revision: work.work_revision ?? 0, expired: !!work.claim }))

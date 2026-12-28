@@ -29,7 +29,7 @@ export function pickTasks(id) {
   const tasks = S.data.items.filter(entry => entry.kind === "task" && !had.has(entry.id)).sort((a, b) => isDone(a) - isDone(b));
   if (!item(id)) return undefined;
   if (!tasks.length) return toast(t("All tasks already belong to this topic."));
-  const rows = tasks.map((task) => row(task.id, task.title, task.title, isDone(task) ? tc("feature", "Completed") : stateLabel("task", "open")));
+  const rows = tasks.map((task) => row(task.id, task.title, task.title, isDone(task) ? tc("feature", "Completed") : stateLabel("open")));
   return choose(t("Assign tasks to “{title}”", item(id)), "", t("Find an existing task…"), t("Search for a task"), rows, t("Assignments"),
     chosen => chosen.map(task => ({ op: "assign_task", id: task, topics: [id], add_only: true })));
 }

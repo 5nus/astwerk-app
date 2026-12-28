@@ -6,10 +6,7 @@ import { hasStatus } from "../shared/vocabulary.mjs";
 
 // What a line may begin with to state its kind. `only` words count at the start of a title, not as a "Label:" to split at.
 const LABELS = {
-  decision: { words: ["entscheidung", "beschluss", "decision"], only: ["beschlossen", "entschieden", "decided"] },
-  question: { words: ["offene frage", "frage", "question"], only: ["unklar", "open question"] },
-  task: { words: ["todo", "to-do", "aufgabe", "task"], only: ["next step"], split: ["nächster schritt"] },
-  finding: { words: ["erkenntnis", "ergebnis", "fazit", "finding", "insight"], only: ["befund", "learning", "beobachtung"] },
+  task: { words: ["todo", "to-do", "aufgabe", "task", "offene frage", "frage", "question"], only: ["next step", "unklar", "open question"], split: ["nächster schritt"] },
   source: { words: ["quelle", "source"], only: ["referenz", "reference", "paper", "artikel", "article"] },
   note: { words: [], only: ["notiz", "note"] },
 };
@@ -28,20 +25,14 @@ export function guessKind(title, body = "") {
   const start = title.trim();
   const stated = KIND_AT_START.find(([, pattern]) => pattern.test(start));
   if (stated) return stated[0];
-  if (start.endsWith("?")) return "question";
+  // An open question is something to be found out. One with a text below it is mostly a heading, and the text answers it.
+  if (start.endsWith("?") && !body.trim()) return "task";
   if (/^\[[ xX]\]/.test(start)) return "task";
   if (URL.test(start) || /^\s*(https?:\/\/\S+|doi:\S+|10\.\d{4,}\/\S+)\s*$/i.test(body)) return "source";
-  for (const line of [start, body]) {
-    if (/\bwe (have )?decided\b/i.test(line)) return "decision";
-    if (/\bentschieden\b/i.test(line) && line.split(/\r?\n/).some((part) => {
-      const match = /\bwir (haben|werden)\b/i.exec(part);
-      return match && /\bentschieden\b/i.test(part.slice(match.index));
-    })) return "decision";
-  }
   return body.length > 1500 && /^#{1,3}\s/m.test(body) ? "document" : "note";
 }
 
-/** Without a leading "Frage:" that only stated the kind. */
+/** Without a leading "Aufgabe:" that only stated the kind. */
 export const stripLabel = (text) => text.replace(LABEL, "");
 
 const cleanTitle = (text) => {
@@ -59,7 +50,7 @@ function entryOf(line, body = "", kind = guessKind(line, body)) {
 
 /**
  * Splits pasted text into a small tree. Headings become entries, checkboxes
- * tasks and "Entscheidung: …" an entry of that kind; everything else is the
+ * and lines such as "Aufgabe: …" or "Frage: …" tasks; everything else is the
  * text of the entry it stands under.
  */
 export function splitCapture(text) {

@@ -25,7 +25,7 @@ export function topicMenu(anchor, id) {
   const data = { id }, shift = (step, label, icon) => besideTopic(id, step) && entry(label, icon, "topic-shift", { id, step });
   menu(anchor, [outward(id), entry(t("View contents"), "document", "topic-open", data), entry(t("Table, cards, timeline"), "outline", "contents-topic", data),
     entriesIn(id) > 0 && [entry(t("Create document…"), "document", "compose", data), entry(t("Learn"), "sparkle", "learn", data)], S.view === "topic" && entry(t("Show on the mind map"), "tree", "show-in-tree", data), "-",
-    entry(isPinned(id) ? t("Unpin") : t("Pin"), "pin", "pin", data), entry(t("Links …"), "source", "manage-links", data), entry(t("Version history"), "back", "versions", data), entry(t("Rename"), "edit", "topic-rename", data),
+    entry(isPinned(id) ? t("Unpin") : t("Pin"), "pin", "pin", data), entry(t("Links …"), "source", "manage-links", data), entry(t("Temporary workspace"), "clock", "temp-space-topic", data), entry(t("Version history"), "back", "versions", data), entry(t("Rename"), "edit", "topic-rename", data),
     entry(item(id).body ? t("Edit description") : t("Add description"), "note", "topic-describe", data), entry(t("Create subtopic"), "folderPlus", "new-topic", { parent: id }), entry(t("Move …"), "move", "item-move", data),
     shift(-1, t("Move up"), "up"), shift(1, t("Move down"), "down"), "-", { ...entry(t("Delete topic"), "trash", "topic-delete", { id, ...deletionBasis(id) }), danger: true }]);
 }
@@ -70,7 +70,7 @@ export async function newTopic(parent) {
     <input id="nt-title" placeholder="${t("Title")}" autocomplete="off" required>`, t("Create"), { save })) return;
   if (!created) return;
   const { id, title } = created;
-  if (S.view === "tree") await showInTree(parent, false, id);
+  if (S.view === "tree") await showInTree(parent, false, { mark: id });
   toast(where ? t("Topic “{title}” created", { title }) : t("Main topic “{title}” created", { title }));
 }
 
@@ -119,9 +119,9 @@ Object.assign(ACTIONS, {
   areas: (el) => {
     const rooms = board.map.areas.slice(1), of = (name) => rooms.find(({ key }) => key === name), temp = of("temp"), tasks = board.map.tasks.length;
     menu(el, [entry(t("Mind map"), "tree", "map-home"), rooms.length > 0 && entry(tc("feature", "Workspaces"), "compass", "landscape"), "-", entry(tasks ? t("Tasks · {n}", { n: tasks }) : t("Create first task"), "task", "find-todos"),
-      !of("todo") && assistantAvailable && !S.data.project.archived && entry(t("Organize inbox"), "sort", "td-organize"),
+      !of("todo") && assistantAvailable && !S.data.project.archived && entry(t("Organize tasks"), "sort", "td-organize"),
       rooms.filter(({ key }) => key !== "todo" && key !== "temp").map(({ key, label, sign, list }) => entry(`${label} · ${list.length}`, sign, "area", { section: key })),
-      temp && entry(temp.list.length ? t("Temporary · {n}", { n: temp.list.length }) : t("Temporary"), "clock", "zone", { key: "temp" }), entry(t("Scratchpad"), "note", "scratchpad"), inkEntries(), entry(t("Add or hide areas …"), "plus", "areas-manage"), "-",
+      temp && entry(temp.list.length ? t("Temporary · {n}", { n: temp.list.length }) : t("Temporary"), "clock", "zone", { key: "temp" }), entry(t("Scratchpad"), "note", "scratchpad"), inkEntries(), "-",
       entry(t("Whole whiteboard"), "fit", "board-all"), !publicView && entry(t("Arrange areas"), "dashboard", "arrange")]);
   },
 });

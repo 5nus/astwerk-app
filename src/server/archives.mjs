@@ -11,7 +11,7 @@ import { blobPath, blobSize, digestOf, readBlob } from "./blobs.mjs";
 import { once } from "./board-receipts.mjs";
 import { folderWriter, selection } from "./archive-paths.mjs";
 import { UserError, missing } from "./errors.mjs";
-import { checkJsonSize, exportVersion, filesOf, finishBatch, importProject, projectData, withAttachment } from "./exchange.mjs";
+import { checkJsonSize, exportVersion, filesOf, finishBatch, importContent, importProject, projectData, withAttachment } from "./exchange.mjs";
 import { FILE_LIMIT, IMPORT_LIMIT, MiB, alpha } from "./limits.mjs";
 import { name as checkedName, prefix } from "./values.mjs";
 import { sha, verify } from "./timeline.mjs";
@@ -177,7 +177,8 @@ async function take(db, folders, { name, preview = false, exact = false, account
       taken.add(free.toLowerCase());
       data.project.name = free;
       const id = preview ? null : saved ? saved[place] : importProject(db, data, { actor: "Markdown-Import", batch }).id;
-      return { name: free, id, items: data.items.length, ...report, properties: short(report.properties), unresolved: short(report.unresolved), ambiguous: short(report.ambiguous),
+      const { notes = [], links } = importContent(data);
+      return { name: free, id, items: data.items.length + notes.length, ...report, notes: report.notes + notes.length, links: links.length + notes.length, properties: short(report.properties), unresolved: short(report.unresolved), ambiguous: short(report.ambiguous),
         // What concerns the whole archive stands with its first project.
         skipped: short([...place ? [] : skipped, ...report.skipped]), warnings: short([...place ? [] : warnings, ...report.warnings, ...free === wanted ? [] : [`Es gibt schon ein Projekt „${wanted}“. Das neue heißt „${free}“.`]]) };
     });

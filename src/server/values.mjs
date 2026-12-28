@@ -1,5 +1,6 @@
 // Checks of single values that arrive from outside.
-import { decodeImport } from "../shared/unicode.mjs";
+import { foreign, framed, original, signed } from "../shared/own-words.mjs";
+import { decodeImport, prefix } from "../shared/unicode.mjs";
 import { UserError } from "./errors.mjs";
 
 /** An ID or revision can pass through a path or a query as decimal text.
@@ -37,7 +38,9 @@ export function oneOf(values, value, what) {
 }
 export const isObject = (value) => !!value && typeof value === "object" && !Array.isArray(value);
 
-export { prefix } from "../shared/unicode.mjs";
+export { foreign, framed, original, prefix, signed };
+/** A title or name inside a sentence of Astwerk to an AI application: on one line, and in quotation marks it cannot close. */
+export const quoted = (name, most = 80) => JSON.stringify(prefix(name.replace(/[\s\p{Cc}]+/gu, " ").trim(), most));
 
 /** A text import replaces the original. Only decode unambiguous Unicode. */
 export function importedText(bytes) {

@@ -1,9 +1,9 @@
-// The inbox preview and the separate, revocable permission for future work.
+// The task filing preview and the separate, revocable permission for future work.
 import { $, ACTIONS, S, api, assistantAvailable, createOnce, draw, formatDate, go, guard, html, icon, item, openDialog, reload, serverText, t, tc, tn, toast } from "../core.js";
 import { openItem } from "../parts.js";
 
 export function organizeButton() {
-  const title = t("Organize inbox");
+  const title = t("Organize tasks");
   return assistantAvailable && !S.data.project.archived && html`<button type="button" class="td-organize" data-act="td-organize" title="${title}" aria-label="${title}">
     ${icon("sort", 16)}<span>${title}</span></button>`;
 }
@@ -53,8 +53,8 @@ async function organize(trigger) {
       ${!writable && html`<p>${t("Automatic filing needs write access for AI in this project.")}</p>`}
       ${!allowed ? html`<p>${t("Set up the project assistant and select this project under “Your AI”.")}</p>` : html`
         <p>${t("While Astwerk is running, the assistant files new to-dos, checks new uploads and adds missing tasks with a link to the source. It can create branches, topics and folders.")}</p>
-        <p>${t("Completed tasks and manual assignments stay as they are. Existing inbox tasks need your selection in the preview.")}</p>
-        <p>${t("When needed, {model} receives task and topic details, folder names and file excerpts. This may use quota or incur charges.", { model: model(state) })}</p>
+        <p>${t("Completed tasks and manual assignments stay as they are. Select the tasks to file in the preview.")}</p>
+        <p>${t("When needed, {model} receives task and topic details, folder names, file excerpts, the vision and active working rules. This may use quota or incur charges.", { model: model(state) })}</p>
         ${writable && html`<div class="filing-controls">${automatic ? button("off", t("Turn off automatic filing"), working)
           : button("on", t("Allow automatic filing for this project"), working, "primary")}</div>`}`}
       ${(!allowed || !writable) && html`<div>${button("setup", t("Your AI"), working)}</div>`}
@@ -76,22 +76,22 @@ async function organize(trigger) {
     const missing = rows.some(row => !row.targets.length && row.source !== "assigned");
     return html`${outcome(applied)}
       ${total ? html`<p class="hint">${t("Selected tasks go into matching topic folders. New topic assignments also appear on the mind map.")}</p>
-      <div class="filing-controls"><strong>${tn(total, "{n} open task in the inbox", "{n} open tasks in the inbox")}</strong>
+      <div class="filing-controls"><strong>${tn(total, "{n} open task without a folder", "{n} open tasks without a folder")}</strong>
         ${available.length > 0 && button("all", selected.size === available.length ? t("Clear selection") : t("Select all"), working, "small ghost")}</div>
       <ul class="filing-list">${rows.map(row)}</ul>
       ${total > size && html`<div class="filing-controls">${button("previous", t("Previous"), working || !offset, "small")}
         <span>${t("{from}–{to} of {total}", { from: offset + 1, to: offset + rows.length, total })}</span>${button("next", t("Next"), working || offset + size >= total, "small")}</div>`}
       ${missing && !consulted && html`<div class="filing-controls filing-assist"><p>${state.allowed
-        ? t("{model} can compare unassigned tasks with your topics and suggest new branches.", { model: model(state) })
+        ? t("{model} can suggest branches using tasks, topics, the vision and active working rules. Charges may apply.", { model: model(state) })
         : t("Set up the project assistant to suggest topics for the rest.")}</p>${state.allowed
         ? button("suggest", t("Suggest topics"), working, "small") : button("setup", t("Your AI"), working, "small")}</div>`}
-      ${missing && consulted && html`<p class="hint">${t("Tasks without a clear match stay in the inbox.")}</p>`}`
-      : html`<p class="filing-empty">${t("There are no open tasks in your inbox.")}</p>`}`;
+      ${missing && consulted && html`<p class="hint">${t("Tasks without a clear match stay where they are.")}</p>`}`
+      : html`<p class="filing-empty">${t("There are no open tasks to file.")}</p>`}`;
   }
   function content() {
-    return html`<h2 id="dialog-heading">${t("Organize inbox")}</h2>
+    return html`<h2 id="dialog-heading">${t("Organize tasks")}</h2>
       <div class="filing-modes"><button type="button" data-organize="preview" aria-pressed="${!auto}">${t("Preview")}</button>
-        <button type="button" data-organize="automatic" aria-pressed="${auto}">${tc("inbox", "Automatic filing")} <small class="${state.automatic && "on"}">${state.automatic ? t("On") : t("Off")}</small></button></div>
+        <button type="button" data-organize="automatic" aria-pressed="${auto}">${tc("tasks", "Automatic filing")} <small class="${state.automatic && "on"}">${state.automatic ? t("On") : t("Off")}</small></button></div>
       ${auto ? automation() : preview()}
       ${working && html`<p class="hint" role="status">${working}</p>`}
       ${error && html`<p role="alert" class="error-box">${error} ${button("reload", t("Refresh"), working, "small")}</p>`}

@@ -2,12 +2,13 @@
 // that nobody has looked at yet.
 import { $, ACTIONS, S, api, fill, formatDateTime, guard, html, isTopic, item, kindIcon, msg, openDialog, popMenu, reload, serverText, t, tc, toast } from "../core.js";
 import { openItem, showInTree } from "../parts.js";
-import { certaintyLabel } from "./links.js";
 
 const OPERATIONS = { created: msg("Created"), restored: msg("Restored"), updated: msg("Edited"), moved: msg("Moved"), deleted: msg("Deleted"), initial: msg("Initial state") }, PAGE = 8;
 const FIELDS = { title: msg("Title"), body: msg("Text"), url: msg("Address"), file: msg("File"), status: msg("Status"), kind: msg("Kind"), position: msg("Order"), bibliography: msg("Source information"), certainty: msg("Label"), metadata: msg("Fields") };
+/** How sure somebody was of an entry stood apart from its text before. Older versions still say it that way. */
+const CERTAINTY = { confirmed: msg("confirmed"), uncertain: msg("uncertain"), outdated: msg("outdated") };
 const fieldName = (name) => ({ parent: tc("history", "Location"), successor: tc("feature", "Successor") })[name] ?? t(FIELDS[name] ?? name);
-const contentOf = ({ title, fileName, url, status, certainty, successor, bibliography, metadata, parent, body, bodyLength }) => [title, fileName, url, status, certaintyLabel(certainty), successor && t("Replaced by #{id}", { id: successor }), bibliography,
+const contentOf = ({ title, fileName, url, status, certainty, successor, bibliography, metadata, parent, body, bodyLength }) => [title, fileName, url, status, certainty && t(CERTAINTY[certainty] ?? certainty), successor && t("Replaced by #{id}", { id: successor }), bibliography,
   ...(metadata ? JSON.parse(metadata).map(({ name, value }) => `${name}: ${value}`) : []), parent ? t("Across projects · #{id}", { id: parent }) : t("Project level"), body, bodyLength && t("Excerpt of the stored text")].filter(Boolean).join("\n");
 const revision = ({ op, at, actors = [], fields = [], state }, open) => html`<details class="revision" ${open && "open"}><summary>${[t(OPERATIONS[op] ?? op), fields.map(fieldName).join(", ")].filter(Boolean).join(" · ")}<small>${[formatDateTime(at), ...actors.map(serverText)].join(" · ")}</small></summary>
   ${state && html`<pre>${contentOf(state)}</pre>`}</details>`;

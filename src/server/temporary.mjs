@@ -6,10 +6,12 @@ import { readBlob, release, storeBytes } from "./blobs.mjs";
 import { now } from "./database.mjs";
 import { UserError, conflict, missing } from "./errors.mjs";
 import { identify, isMarkdown } from "./file-types.mjs";
+import { keepNotes } from "./former-kinds.mjs";
 import { PERSON, addItem } from "./items.mjs";
 import { MiB } from "./limits.mjs";
 import { noteFields } from "./notes.mjs";
 import { project as projectOf } from "./projects.mjs";
+import { assign, changed, destination, directory, spaceOf, temporaryRevision, unassign } from "./temporary-spaces.mjs";
 import { identifier, importedText, prefix, text, webUrl } from "./values.mjs";
 import { KINDS } from "../shared/vocabulary.mjs";
 
@@ -46,22 +48,24 @@ export function resolveExpiry({ expiresAt, expiresInMinutes }, timeZone, from = 
 }
 
 export const timeZoneOf = (db, project) => db.get("SELECT zone FROM journal_settings WHERE project_id = ?", project)?.zone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
-export const temporaryRevision = (db, project) => db.get("SELECT temp_rev AS rev FROM projects WHERE id = ?", Number(project))?.rev ?? 0;
-const toEntry = (row) => ({ id: row.id, revision: row.revision, title: row.title, body: row.body, url: row.url, file: row.file, fileName: row.file_name, mime: row.mime,
+export { temporaryRevision };
+const toEntry = (row, area) => ({ id: row.id, workspace: area.assignments[row.id] ?? null, revision: row.revision, title: row.title, body: row.body, url: row.url, file: row.file, fileName: row.file_name, mime: row.mime,
   origin: row.origin, created: row.created_at, updated: row.updated_at, expires: row.expires_at });
 
 /** The entries of a project, the newest first. */
-export function listTemporary(db, project) {
-  const { id } = projectOf(db, project), at = now();
-  return { revision: temporaryRevision(db, id), now: at, timeZone: timeZoneOf(db, id),
-    items: db.all("SELECT * FROM temporary_items WHERE project_id = ? AND expires_at > ? ORDER BY created_at DESC, id DESC", id, at).map(toEntry) };
+export function listTemporary(db, project, workspace) {
+  const { id } = projectOf(db, project), at = now(), area = directory(db, id);
+  if (workspace != null) spaceOf(area, workspace);
+  const items = db.all("SELECT * FROM temporary_items WHERE project_id = ? AND expires_at > ? ORDER BY created_at DESC, id DESC", id, at)
+    .filter(row => workspace === undefined || (area.assignments[row.id] ?? null) === workspace).map(row => toEntry(row, area));
+  return { revision: temporaryRevision(db, id), now: at, timeZone: timeZoneOf(db, id), workspaces: workspace === undefined ? area.spaces : area.spaces.filter(space => space.id === workspace), items };
 }
 function live(db, project, id) {
   const row = db.get("SELECT * FROM temporary_items WHERE id = ? AND project_id = ? AND expires_at > ?", identifier(id), projectOf(db, project).id, now());
   if (!row) throw missing(`Temporärer Eintrag #${id} nicht gefunden oder abgelaufen.`);
   return row;
 }
-export const temporaryEntry = (db, project, id) => toEntry(live(db, project, id));
+export const temporaryEntry = (db, project, id) => toEntry(live(db, project, id), directory(db, project));
 
 /** The entry in the state the caller read. */
 function read(db, project, id, expected) {
@@ -69,8 +73,8 @@ function read(db, project, id, expected) {
   if (expected !== row.revision) throw conflict("Der temporäre Eintrag wurde inzwischen geändert. Stand neu lesen.", row.revision, { project: row.project_id, temporary: row.id });
   return row;
 }
-const changed = (db, project) => db.run("UPDATE projects SET temp_rev = temp_rev + 1 WHERE id = ?", project);
-function remove(db, row) {
+function remove(db, row, sweeping = false) {
+  if (!sweeping) unassign(db, row.project_id, [row]);
   db.run("DELETE FROM temporary_items WHERE id = ?", row.id);
   release(db, row.file);
   changed(db, row.project_id);
@@ -94,8 +98,9 @@ export function addTemporary(db, project, fields, { actor = PERSON, limit = Infi
     const at = now();
     const { lastInsertRowid } = db.run(`INSERT INTO temporary_items(project_id, title, body, url, file, file_name, mime, origin, created_at, updated_at, expires_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
       id, title, body, url, file, type?.name ?? null, type?.mime ?? null, text(actor, "Herkunft", 200), at, at, resolveExpiry(fields, timeZoneOf(db, id)));
+    if (fields.workspace != null) assign(db, id, lastInsertRowid, fields.workspace);
     changed(db, id);
-    return toEntry(live(db, id, lastInsertRowid));
+    return temporaryEntry(db, id, lastInsertRowid);
   });
 }
 
@@ -109,10 +114,11 @@ export function updateTemporary(db, project, id, fields, expected) {
       fields.expiresAt === undefined && fields.expiresInMinutes === undefined ? row.expires_at : resolveExpiry(fields, timeZoneOf(db, row.project_id)),
     ];
     if (!next[0]) throw new UserError("Titel fehlt");
-    if ([row.title, row.body, row.url, row.expires_at].every((value, index) => value === next[index])) return toEntry(row);
+    const moved = fields.workspace !== undefined && assign(db, row.project_id, row.id, fields.workspace);
+    if (!moved && [row.title, row.body, row.url, row.expires_at].every((value, index) => value === next[index])) return toEntry(row, directory(db, row.project_id));
     db.run("UPDATE temporary_items SET title = ?, body = ?, url = ?, expires_at = ?, updated_at = ?, revision = revision + 1 WHERE id = ?", ...next, now(), row.id);
     changed(db, row.project_id);
-    return toEntry(live(db, row.project_id, row.id));
+    return temporaryEntry(db, row.project_id, row.id);
   });
 }
 
@@ -126,18 +132,21 @@ export function deleteTemporary(db, project, id, expected) {
 }
 
 /** Makes a lasting entry of it. Text files become editable documents, as an upload would. */
-export function keepTemporary(db, project, id, { parent = "auto", kind, title }, expected, { actor = PERSON, review = false } = {}) {
+export function keepTemporary(db, project, id, { parent = "auto", kind, title, description }, expected, { actor = PERSON, review = false } = {}) {
   return db.write(() => {
     const row = read(db, project, id, expected);
     if (kind !== undefined && (!KINDS.includes(kind) || kind === "topic")) throw new UserError(`Unbekannte Art: ${kind}`);
-    const fields = { title: text(title ?? "", "Titel", 500).trim() || row.title, body: row.body, url: row.url, parent, origin: row.origin };
+    const fields = { title: text(title ?? "", "Titel", 500).trim() || row.title, body: row.body, url: row.url, parent: parent === "auto" ? destination(db, row) : parent, origin: row.origin, description };
+    let notes;
     if (!row.file) fields.kind = row.url && !row.body ? "source" : "document";
     else if (isMarkdown(row.file_name, row.mime)) {
-      const note = noteFields(importedText(readBlob(db, row)), row.file_name, fields.title);
-      Object.assign(fields, { body: [row.body, note.body].filter(Boolean).join("\n\n"), url: row.url ?? note.url, kind: note.kind, status: note.status });
+      const note = noteFields(importedText(readBlob(db, row)), row.file_name, fields.title, { preserveBody: kind === "document" });
+      notes = note.notes;
+      Object.assign(fields, { body: [row.body, note.body].filter(Boolean).join("\n\n"), url: row.url ?? note.url, kind: note.kind, status: note.status, metadata: note.metadata });
     } else Object.assign(fields, { file: row.file, fileName: row.file_name, mime: row.mime, kind: row.mime.startsWith("image/") ? "source" : "document" });
     if (kind !== undefined && kind !== fields.kind) Object.assign(fields, { kind, status: undefined });
     const entry = addItem(db, row.project_id, fields, { actor, log: false, review });
+    keepNotes(db, row.project_id, notes, () => entry.id);
     remove(db, row);
     // Text imports join the personal note and file. Only the file can be
     // evidence for a new task. SQLite counts Unicode code points in substr.
@@ -153,7 +162,8 @@ export function sweepTemporary(db, at = now()) {
   return db.write(() => {
     db.change.frees = true;
     const rows = db.all("SELECT id, project_id, file FROM temporary_items WHERE expires_at <= ?", at);
-    for (const row of rows) remove(db, row);
+    for (const [id, expired] of Map.groupBy(rows, row => row.project_id)) unassign(db, id, expired);
+    for (const row of rows) remove(db, row, true);
     return rows.length;
   });
 }

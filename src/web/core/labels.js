@@ -6,25 +6,21 @@ import { appLabel } from "../../shared/vocabulary.mjs";
 
 const KINDS = {
   topic: [msg("Topic"), msg("Topics")], note: [msg("Note"), msg("Notes")], document: [msg("Document"), msg("Documents")], source: [msg("Source"), msg("Sources")],
-  finding: [msg("Finding"), msg("Findings")], question: [msg("Question"), msg("Questions")], decision: [msg("Decision"), msg("Decisions")], task: [msg("Task"), msg("Tasks")],
+  task: [msg("Task"), msg("Tasks")],
 };
-const OPEN = () => tc("state", "open");
-const STATES = {
-  task: { open: OPEN, active: () => tc("state", "in progress"), done: () => tc("state", "done") },
-  question: { open: OPEN, active: () => tc("state", "being clarified"), done: () => tc("state", "answered") },
-  decision: { open: () => tc("state", "proposed"), active: () => tc("state", "under discussion"), done: () => tc("state", "decided") },
-};
+/** What entries were sorted into before. Only the history still names these. */
+const FORMER = { finding: msg("Finding"), question: msg("Question"), decision: msg("Decision") };
+const STATES = { open: () => tc("state", "open"), active: () => tc("state", "in progress"), done: () => tc("state", "done") };
 const RELATED = () => tc("relation", "is related to");
 const RELATIONS = {
   relates: [RELATED, RELATED], blocks: [() => tc("relation", "blocks"), () => tc("relation", "is blocked by")],
   supports: [() => tc("relation", "supports"), () => tc("relation", "is supported by")], contradicts: [() => tc("relation", "contradicts"), () => tc("relation", "is contradicted by")],
 };
 
-const kindWord = (kind, k) => (KINDS[kind] ? t(KINDS[kind][k]) : kind);
-export const kindLabel = (kind) => kindWord(kind, 0);
-export const kindPlural = (kind) => kindWord(kind, 1);
-export const stateLabel = (kind, status) => STATES[kind]?.[status]?.() ?? status;
-export const statusLabel = ({ kind, status }) => (status ? stateLabel(kind, status) : "");
+export const kindLabel = (kind) => (KINDS[kind] ? t(KINDS[kind][0]) : FORMER[kind] ? t(FORMER[kind]) : kind);
+export const kindPlural = (kind) => (KINDS[kind] ? t(KINDS[kind][1]) : kindLabel(kind));
+export const stateLabel = (status) => STATES[status]?.() ?? status;
+export const statusLabel = ({ status }) => (status ? stateLabel(status) : "");
 /** `reverse` reads the relation from its target. */
 export const relationLabel = (relation, reverse = false) => RELATIONS[relation]?.[Number(reverse)]() ?? relation;
 

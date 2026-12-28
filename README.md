@@ -1,6 +1,6 @@
 # Astwerk
 
-Astwerk is a desktop app for projects made of notes, documents, sources, findings, questions, decisions and tasks. A project is a mind map: topics branch out from its middle, entries belong to the topics and can refer to each other. AI apps on the same computer can read a project and add to it once you allow them to.
+Astwerk is a desktop app for organizing projects on a mind map. Each topic can have subtopics, notes, documents, sources and tasks. Entries can refer to each other. AI apps on the same computer can read a project and add to it once you allow them to.
 
 Everything is stored in a folder on your computer. There is no account and no server. The interface is available in English and German. Astwerk is in beta.
 
@@ -70,6 +70,22 @@ What a connected AI app reads goes to the provider of that app.
 On the dashboard, **Links** lists web addresses from sources and entry text, including entries inside closed folders. Choose a main topic to narrow the list. Select the title to read the entry or the address to open the website.
 
 The to-do inbox groups tasks by topic and subtopic on both the dashboard and the board. A task in two topics can be checked off in either one. Filing it in a to-do folder of your own takes it out of the inbox and keeps its topics.
+
+## Work on a project
+
+The bundled Astwerk skill 2.0.0 guides connected AI apps to group entries by subject. Something you still need to clarify becomes a task under the relevant topic. When you open an older workspace, Astwerk converts questions, decisions and findings to tasks or notes. The project history keeps the earlier versions.
+
+An AI app can suggest a different outline. Select the changes you want to review in the Control Center. The preview shows the full text of each change, merged topics, redirected links and task folders. Check the selection before accepting it. If an entry has changed in the meantime, ask for a fresh proposal for that entry.
+
+Open **Control Center → Configuration** to show or hide empty areas and save working rules. You can copy a personal skill into the editor, change it and decide which default instructions it replaces. Check any old browser draft before using it. Connected AI apps receive saved rules on their first direct access to the project. An AI can propose a change. Only you can activate it.
+
+With a project vision in place, an AI app must quote the current vision and explain how both its approach and its result fit before it can mark work complete in Astwerk. In **Work**, filter pending changes by branch or entry type. The journal and Work show edits in context. Open a version for the full text. You still need to judge whether the evidence is convincing.
+
+Under **Files**, **Description needed** leads to documents and attachments that still need a summary. A short passage can serve as a preview. When you ask the project assistant for a draft, the selected model receives an excerpt or a supported image, the title and topic, the project vision and working rules. Review the draft before saving. If the file cannot be read, supply the relevant details yourself.
+
+Choose **Temporary workspace** on a topic to collect drafts for that branch. Each workspace belongs to one topic. Entries keep their expiry times when moved between workspaces. When you keep an entry in the project, check its destination. If you remove a topic, you can assign its workspace to another one.
+
+New projects can start empty or copy the topics of an existing project. If you saved project or document templates in an earlier version, **Settings → Saved copies from older versions** lets you download or remove those copies.
 
 ## Connect your AI
 

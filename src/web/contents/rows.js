@@ -6,8 +6,8 @@ import { fold } from "../../shared/lexical.mjs";
 import { terms } from "../../shared/search.mjs";
 
 /** What a list can be ordered by, with the direction that is useful first. */
-export const SORTS = { topic: 1, title: 1, type: 1, status: 1, updated: -1, created: -1, origin: 1 };
-const names = new Intl.Collator("de", { numeric: true, sensitivity: "base" }), STATES = ["open", "active", "done"];
+export const SORTS = { topic: 1, title: 1, type: 1, updated: -1, created: -1, origin: 1 };
+const names = new Intl.Collator("de", { numeric: true, sensitivity: "base" });
 
 /** How many rows there are of each type, most frequent first. */
 export const typeCounts = (rows) => Array.from(Map.groupBy(rows, ({ type }) => type), ([type, { length: count }]) => ({ type, count })).sort((a, b) => b.count - a.count || names.compare(a.type, b.type));
@@ -28,11 +28,9 @@ export function narrow(rows, { types = [], query = "" }) {
 const byTime = (field) => ({ entry: a }, { entry: b }) => (a[field] < b[field] ? -1 : Number(a[field] > b[field])), byWord = (name) => (a, b) => names.compare(a[name], b[name]);
 const COMPARE = {
   topic: (a, b) => a.order - b.order, title: ({ entry: a }, { entry: b }) => names.compare(a.title, b.title), type: byWord("type"), origin: byWord("origin"),
-  status: ({ entry: a }, { entry: b }) => STATES.indexOf(a.status) - STATES.indexOf(b.status), updated: byTime("updated"), created: byTime("created"),
+  updated: byTime("updated"), created: byTime("created"),
 };
-/** Only some kinds have a state; the others come after them in both directions. */
-const without = ({ entry }) => Number(!entry.status);
-export const arrange = (rows, { by, dir = SORTS[by] }) => rows.toSorted((a, b) => (by === "status" && without(a) - without(b)) || COMPARE[by](a, b) * dir || a.order - b.order);
+export const arrange = (rows, { by, dir = SORTS[by] }) => rows.toSorted((a, b) => COMPARE[by](a, b) * dir || a.order - b.order);
 
 const two = (n) => String(n).padStart(2, "0");
 /** Rows that stand in order of time, by day, where the person looking lives: [{ key: "2026-01-31", date, rows }]. */

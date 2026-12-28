@@ -52,7 +52,7 @@
 }
 .project-folder {
   &[data-color=violet] { --folder-title: var(--k-note); } &[data-color=blue] { --folder-title: var(--k-document); } &[data-color=teal] { --folder-title: var(--k-source); }
-  &[data-color=green] { --folder-title: var(--k-finding); } &[data-color=amber] { --folder-title: var(--k-question); } &[data-color=rose] { --folder-title: var(--k-image); }
+  &[data-color=green] { --folder-title: var(--k-green); } &[data-color=amber] { --folder-title: var(--k-amber); } &[data-color=rose] { --folder-title: var(--k-image); }
 }
 .project-drop-root { min-height: 12px; .project-dragging & { min-height: 24px; border: 1px dashed var(--line-3); border-radius: 7px; } }
 #side [data-project-drop=inside] { outline: 1px solid var(--accent); border-radius: 8px; background: var(--accent-soft); }
@@ -193,9 +193,8 @@
 
 /* ── What adds something ───────────────────────────────── */
 .kind-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; margin-inline: -8px; }
-.kind-opt { display: grid; align-content: start; justify-items: start; gap: 2px; padding: 11px 11px 13px; border-radius: 14px; cursor: pointer;
+.kind-opt { display: grid; align-content: start; justify-items: start; gap: 3px; padding: 9px 10px; border-radius: 14px; cursor: pointer;
   input { position: absolute; opacity: 0; pointer-events: none; }
-  .kicon { justify-content: start; margin-bottom: 2px; }
   b { font-size: 14px; font-weight: 600; }
   small { font-size: 12px; line-height: 1.35; color: var(--muted); }
   &:hover { background: var(--hover); }
@@ -227,6 +226,11 @@
 }
 
 /* ── Areas and help ────────────────────────────────────── */
+#area-groups { margin-bottom: 24px;
+  summary { padding-block: 8px; font-size: 16px; font-weight: 650; }
+  .area-switches { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); gap: 12px 32px; margin-top: 16px; }
+  h4 { font-size: 14px; color: var(--soft); }
+}
 .area-list { margin: 6px 0 14px; padding: 0; list-style: none;
   li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 7px 0; border-bottom: 1px solid var(--line); span { display: grid; } }
   small { color: var(--muted); }
@@ -267,7 +271,7 @@
   .copy.example { padding: 18px 20px; border-radius: 18px; font: 600 19px/1.45 var(--board); letter-spacing: -.02em; color: var(--text); }
 }
 .start-strand { width: 104px; height: 18px; overflow: visible; fill: none; stroke: var(--line-3); stroke-width: 1.4; stroke-linecap: round;
-  circle { fill: var(--cell); --k: var(--k-source); &:nth-of-type(2) { --k: var(--k-question); } &:nth-of-type(3) { --k: var(--k-image); } }
+  circle { fill: var(--cell); --k: var(--k-source); &:nth-of-type(2) { --k: var(--k-amber); } &:nth-of-type(3) { --k: var(--k-image); } }
   .past { fill: var(--k); stroke: var(--k); }
   .now { stroke: var(--k); stroke-width: 2.4; }
 }

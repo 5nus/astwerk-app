@@ -8,6 +8,7 @@ import { hash } from "node:crypto";
 import path from "node:path";
 import { UserError } from "./errors.mjs";
 import { identify } from "./file-types.mjs";
+import { KNOWN_KINDS, KNOWN_RELATIONS, hadStatus } from "./former-kinds.mjs";
 import { checkJsonValues } from "./json.mjs";
 import { MiB, alpha } from "./limits.mjs";
 import { foreignBlocks, noteBody, noteDetails, parseNote, splitProperties, validUrl, withProperties } from "./notes.mjs";
@@ -15,7 +16,7 @@ import { importTodos } from "./todos.mjs";
 import { importedText, isObject, prefix } from "./values.mjs";
 import { ATTACHMENTS, META, bodyHash, isCopy, namer, wikilinks } from "./vault.mjs";
 import { mapLines, quotedFences, replaceCode } from "../shared/markdown-fences.mjs";
-import { KINDS, RELATIONS, STATUS, hasCertainty, hasStatus } from "../shared/vocabulary.mjs";
+import { STATUS } from "../shared/vocabulary.mjs";
 
 const TITLE = 500, TEXT = 1_000_000, ALL_NOTES = 400 * MiB, ORIGIN = "Markdown-Import";
 const { basename, dirname, extname, join } = path.posix, { compare } = new Intl.Collator();
@@ -94,9 +95,10 @@ export async function readVault(files, { name = ORIGIN, largest = Infinity, long
     if (!/\.(md|markdown)$/i.test(file) || (own && file.startsWith(`${ATTACHMENTS}/`))) { others.push(file); continue; }
     if (source.size > 4 * TEXT) { keep("zu lang für einen Eintrag"); continue; }
     if ((size += source.size) > ALL_NOTES) throw new UserError("Die Notizen sind zusammen zu groß für einen Import.", 413);
-    const text = importedText(source.read());
-    if (text.length > TEXT) keep("zu lang für einen Eintrag");
-    else notes.set(file, { file, ...parseNote(text) });
+    const text = importedText(source.read()), note = text.length <= TEXT || own ? parseNote(text) : null;
+    // Our headers and appendix are outside the entry’s text budget.
+    if (text.length > TEXT && (!own || !/^[a-f0-9]{16}$/.test(note.properties.astwerk_body) || noteBody(note).length > TEXT)) keep("zu lang für einen Eintrag");
+    else notes.set(file, { file, ...note });
   }
 
   // What a note names as its attachment is no entry of its own, and the folder it lies in no topic.
@@ -152,15 +154,15 @@ export async function readVault(files, { name = ORIGIN, largest = Infinity, long
     return entry;
   };
   const addNote = (note, folder, otherwise, usual) => {
-    const { file, properties } = note, kind = KINDS.includes(properties.astwerk_kind) ? properties.astwerk_kind : usual;
+    const { file, properties } = note, kind = KNOWN_KINDS.includes(properties.astwerk_kind) ? properties.astwerk_kind : usual;
     const details = noteDetails(properties, kind), foreign = foreignBlocks(note, kind, details);
     for (const { key } of foreign) report.properties.add(key);
     const body = withProperties(noteBody(note), foreign);
     const stated = (key) => (typeof properties[key] === "string" ? properties[key].trim() : ""), status = stated("astwerk_status");
-    const entry = add(file, folder, stated("title") || otherwise, { id: whole(properties.astwerk_id), body, kind, status: hasStatus(kind) ? (STATUS.includes(status) ? status : "open") : null,
+    const entry = add(file, folder, stated("title") || otherwise, { id: whole(properties.astwerk_id), body, kind, status: hadStatus(kind) ? (STATUS.includes(status) ? status : "open") : null,
       url: validUrl(properties.url) ? properties.url : null, origin: prefix(stated("astwerk_origin"), 200) || ORIGIN, review: stated("astwerk_review") === "true",
       position: whole(properties.astwerk_position), ...details });
-    sources.set(entry, note);
+    sources.set(entry, { ...note, foreign: new Set(foreign) });
     report.notes++;
     return entry;
   };
@@ -240,14 +242,33 @@ export async function readVault(files, { name = ORIGIN, largest = Infinity, long
     links.push({ from: from.id, to: to.id, relation });
   };
   const target = (link, from) => { const entry = entries.get(resolve(link, from)); if (!entry) report.unresolved.add(link); return entry; };
-  for (const [entry, { file, properties }] of sources) for (const relation of RELATIONS)
+  for (const [entry, { file, properties }] of sources) for (const relation of KNOWN_RELATIONS)
     for (const link of [properties[`astwerk_${relation}`] ?? []].flat().flatMap(wikilinks)) { const to = target(link, file); if (to) connect(entry, to, relation); }
-  for (const [entry, { file, properties, body }] of sources) {
+  for (const [entry, { file, properties, body, blocks, foreign }] of sources) {
     await rest();
     const written = noteBody({ properties, body }), untouched = properties.astwerk_body === bodyHash(splitProperties(written).body);
     for (const link of references(written)) { const to = target(link, file); if (to && !untouched && !pairs.has(pair(entry, to))) connect(entry, to, "relates"); }
-    const [next] = entry.certainty === "outdated" ? wikilinks(String(properties.astwerk_successor ?? "")) : [], successor = next && entries.get(resolve(next, file));
-    if (successor && successor !== entry && hasCertainty(successor.kind)) entry.successor = successor.id;
+    const [next] = entry.certainty === "outdated" ? wikilinks(String(properties.astwerk_successor ?? "")) : [], successor = next && target(next, file);
+    if (successor && successor !== entry) entry.successor = successor.id;
+    else if (next) {
+      // Keep the original property, including the path and any alias.
+      if (successor === entry) report.unresolved.add(next);
+      report.properties.add("astwerk_successor");
+      if (blocks.some(block => block.key === "astwerk_successor" && !foreign.has(block))) {
+        const { body: plain } = foreign.size ? splitProperties(entry.body) : entry;
+        const isSuccessor = block => block.key === "astwerk_successor";
+        const restored = withProperties(plain, blocks.filter(block => isSuccessor(block) || foreign.has(block)));
+        if (restored.length <= TEXT) entry.body = restored;
+        else {
+          const note = { id: numbered(), parent: entry.id, kind: "note", title: prefix(`Hinweis · ${entry.title}`, TITLE),
+            body: withProperties("", blocks.filter(isSuccessor)), origin: entry.origin, review: entry.review };
+          if (note.body.length > TEXT) throw new UserError("Text ist zu lang", 413);
+          items.push(note);
+          connect(entry, note, "relates");
+          report.notes++;
+        }
+      }
+    }
   }
   report.links = links.length;
 

@@ -35,8 +35,8 @@ const QUICK = {
   vision: [msg("Compare with the vision"), msg("Compare progress with the project vision. What is covered, what contradicts it and what is missing?")],
   status: [msg("Project status"), msg("Which results are verified and what remains open?")],
   next: [msg("Next steps"), msg("Which steps should come next, and why now?")],
-  gaps: [msg("Missing goals"), msg("What objectives are not yet covered? Check missing and outdated tasks and conflicting decisions.")],
-  conflicts: [msg("Contradictions and outdated sources"), msg("Check findings, decisions and sources for contradictions and outdated information. Name both passages as evidence, say what is only an assumption, and change nothing.")],
+  gaps: [msg("Missing goals"), msg("What objectives are not yet covered? Which tasks are missing or out of date?")],
+  conflicts: [msg("Contradictions and outdated sources"), msg("Check notes, documents and sources for contradictions and outdated information. Name both passages as evidence, say what is only an assumption, and change nothing.")],
 };
 function composer(review) {
   const { provider, model, relay } = review.assistant ?? {}, sends = !account && relay;
@@ -69,7 +69,7 @@ function delegation(own) {
   return html`<article class="pr-proposal pr-delegation" data-key="${id}">
     <small>${joined(t(STATES[status]), agent, agent && t("last report {time}", { time: when(agentAt) }), until && t("claim until {time}", { time: when(until) }))}</small>
     <h3>${item(task) ? button("open", title, { id: task }, "link") : title}</h3>${own.note && html`<p>${own.note}</p>`}
-    ${said(t("Done"), result.completed)}${said(t("Next"), result.next)}${said(t("Blockers"), result.blockers)}${said(t("Questions"), result.questions)}${said(t("Tests"), each(result.tests, ({ test, result }) => `${test}: ${result}`))}
+    ${said(t("Done"), result.completed)}${said(t("Next"), result.next)}${said(t("Blockers"), result.blockers)}${said(t("Still open"), result.questions)}${said(t("Tests"), each(result.tests, ({ test, result }) => `${test}: ${result}`))}
     ${said(t("References"), each(result.refs, ({ type, value }) => `${type} ${value}`))}${said(t("Evidence"), each(evidence, ({ text, evidence }) => [text, evidence].filter(Boolean).join(": ")))}
     ${open && [changed && note(t("The task has changed since the approval. Please approve again."), true), note(t("Merge: {merge} · Deployment: {deploy}", { merge: allowed(merge), deploy: allowed(deploy) }))]}
     ${line(open && command("delegation-copy", t("Copy prompt for the agent"), id), (status === "completed" || (open && done)) && command("delegation-review", t("Request a review of the result"), id),
@@ -87,6 +87,8 @@ function delegations({ delegations: list = [] }) {
 // ── Settings ────────────────────────────────────────────────
 
 export const skillSlot = () => slot("skills", 0, () => api("GET", "/api/workspace/skills"));
+/** When an AI application gets a skill. */
+export const DELIVERY = { always: msg("delivered automatically"), "with-tools": msg("with the matching tool"), review: msg("during review"), "on-request": msg("on request") };
 
 function assistantSettings(review) {
   const { provider: kept = "", model = "", relay, skills = [], prompt = "" } = review.assistant ?? {}, provider = typed("as-provider", kept), seen = companion(review, provider), own = provider === kept ? model : "";
@@ -97,17 +99,18 @@ function assistantSettings(review) {
         ${note(seen ? t("Last asked {time}.", { time: when(seen.at) }) : t("No companion has reported yet. Start it once; the models it offers appear here."))}
         ${provider === "ollama" ? [note(t("Ollama runs on this computer and needs neither a subscription nor a key. Run the check without --model to list the installed models.")), html`<code>node bin/companion.mjs --doctor --provider ollama</code>`] : note(t("Name selectable models at start with --models."))}${start(provider, models.includes(chosen) && chosen)}`}`}
     ${area("as-prompt", t("Your instruction for this project"), 2000, 4, prompt)}${note(t("Sent along with each request as your preference. It grants no rights; the permissions of the server always take precedence."))}
-    <fieldset><legend>${t("Additional skills, up to four")}</legend><div id="as-skills">${skillSlot().value?.filter(({ name }) => name !== "astwerk" && name !== "astwerk-review").map(({ name }) =>
+    <fieldset><legend>${t("Additional skills, up to four")}</legend><div id="as-skills">${skillSlot().value?.filter(({ name, delivery }) => delivery === "on-request" || name === "astwerk-structure").map(({ name }) =>
       html`<label data-key="${name}"><input type="checkbox" name="as-skill" value="${name}" ${typed(`as-skill:${name}`, skills.includes(name)) && "checked"}> ${name}</label>`)}</div></fieldset>
-    ${note(t("Vision, Astwerk's working standard and these skills go along as context. The assistant reads a limited selection, never the whole project."))}${line(command("assistant", t("Save assistant settings")))}`, "pr-section");
+    ${note(t("The vision, your working rules and these skills go along. The assistant reads a limited selection, never the whole project."))}${line(command("assistant", t("Save assistant settings")))}`, "pr-section");
 }
 
-const FAILURES = { login: msg("Sign in to your subscription"), quota: msg("Quota exhausted"), client: msg("Client not available"), invalid: msg("Unusable response"), timeout: msg("Request timed out"), conflict: msg("Request denied or project changed") };
+const FAILURES = { too_large: msg("This review is too large for the companion. Shorten the request or select fewer skills."), login: msg("Sign in to your subscription"), quota: msg("Quota exhausted"), client: msg("Client not available"), invalid: msg("Unusable response"), timeout: msg("Request timed out"), conflict: msg("Request denied or project changed") };
+export const failureReason = reason => Object.hasOwn(FAILURES, reason) ? t(FAILURES[reason]) : reason;
 function autonomy({ policy, usage, failure, assistant }) {
   if (account) return note(t("Automatic reviews require a separate client and are unavailable on web accounts."));
   const { trigger = "off", hours = 24, limit = 1, tasks, companion: own } = policy ?? {}, { provider = "", daily = 1, always, journal } = own ?? {}, on = trigger !== "off";
   return html`${on && provider && html`<p><b>Companion · ${provider}</b> ${t("· Today {n} of {limit} Runs (UTC)", { n: usage?.day === new Date().toISOString().slice(0, 10) ? usage.attempts : 0, limit: daily })}</p>`}
-  ${on && failure && html`<p role="status">${t(FAILURES[failure.reason])} · ${when(failure.at)}. ${failure.paused && t("Once resolved, save the settings again and start the companion.")}</p>`}
+  ${on && failure && html`<p role="status">${failureReason(failure.reason)} · ${when(failure.at)}. ${failure.paused && t("Once resolved, save the settings again and start the companion.")}</p>`}
   ${fold("autonomy", on ? t("Autonomous access · configured") : t("Autonomous access · off"), html`<p>${t("Run the companion separately on your computer. It uses your signed-in client and its quota. Only the approved context is sent to your chosen provider for analysis. Astwerk itself calls no model for this.")}</p>
     <label>${t("Clients")} ${select("pr-provider", clients(t("Your own MCP agent")), provider)}</label>
     <label>${t("Trigger")} ${select("pr-trigger", [["off", t("Off")], ["startup", t("When the companion starts or signs in")], ["session", t("At session start via a hook")], ["interval", t("Regularly")], ["change", t("New content")], ["open", t("When opening a changed project")]], trigger)}</label>

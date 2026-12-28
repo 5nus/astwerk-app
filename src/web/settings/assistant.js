@@ -16,7 +16,7 @@ const PROVIDERS = {
 const when = (at) => formatDate(at, { dateStyle: "medium", timeStyle: "short" }), seen = (at) => t("Last looked at on {time}", { time: when(at) });
 const disclosure = (summary, id) => html`<details class="assistant-scope" id="${id}-detail">
   <summary title="${t("What goes to the AI")}" aria-describedby="${id}">${summary}</summary>
-  <p id="${id}">${t("The model gets titles and texts of entries, the vision, links, to-do folders, recent changes and earlier margin notes, and the text of up to two new or changed files. It never gets the scratchpad or other projects.")}</p></details>`;
+  <p id="${id}">${t("The model gets titles and texts of entries, the vision, active working rules, links, to-do folders, recent changes and earlier margin notes, and the text of up to two new or changed files. It never gets the scratchpad or other projects.")}</p></details>`;
 
 /** The section on the page, what is saved, the choice as it stands there, what its provider offers, the choice that passed a test, and what goes on or went wrong. */
 let card = null, saved = null, choice = null, offer = null, tested = null, news = null;
@@ -60,7 +60,7 @@ function options() {
     ${problem && html`<p class="assistant-error" data-catalog-error>${problem}</p>`}
     <fieldset class="grant-projects"><legend>${t("Projects it may look at")}</legend>${projects().length ? projects().map(projectRow) : note(t("Create a project first."))}</fieldset>
     ${check("read", read, t("Allow the model to read the chosen projects"), html`aria-describedby="read-scope"`)}
-    ${disclosure(t("By default, the assistant only leaves margin notes. You can separately allow automatic filing and task creation under “Organize inbox” in each project’s to-do list."), "read-scope")}
+    ${disclosure(t("By default, the assistant only leaves margin notes. You can separately allow automatic filing and task creation under “Organize tasks” in each project’s to-do list."), "read-scope")}
     <div class="row-btns">${button(html`name="test" ${(!known() || !read) && "disabled"}`, t("Test connection"))}<span class="set-note" data-test-result>${at ? t("Tested on {time}", { time: when(at) }) : t("The test sends no project content.")}</span></div></div>`;
 }
 // Asking for a test code does not need a project, read access or a saved assistant.

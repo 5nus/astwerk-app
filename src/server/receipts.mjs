@@ -24,7 +24,8 @@ export function receiptFor(c, { name, read }, input) {
       if (!row) return null;
       if (row.result === "null") throw reused("Auftrag nach Löschung oder Wiederherstellung gesperrt. Stand prüfen.");
       if (row.digest !== digest) throw reused("request_id bereits für andere Eingabe verwendet.");
-      const { projects, items, layout, limited } = JSON.parse(row.targets);
+      const { projects, items, layout, limited, direct = [] } = JSON.parse(row.targets);
+      const explicit = new Set(direct);
       // An unrestricted layout can name empty folders. There is no project
       // key to check for those, including on receipts from older releases.
       if (layout != null && c.only && !limited) throw outOfDate("Ergebnis nicht mehr freigegeben.");
@@ -32,7 +33,8 @@ export function receiptFor(c, { name, read }, input) {
       for (const [id, key, write, trashed, revision] of projects) {
         const now = db.get("SELECT remote_key, rev FROM projects WHERE id = ?", id);
         if (now?.remote_key !== key) throw outOfDate("Ergebnis nicht mehr freigegeben.");
-        c.project(id, write, trashed);
+        // Rechecking a directory or an indirect reference grants no project context.
+        c.project(id, write, trashed, explicit.has(id));
         if (!c.history && revision !== null && revision !== now.rev) throw outOfDate("Auftrag ausgeführt, Projektangaben inzwischen historisch.");
       }
       if (!c.history && items.some(([id, revision]) => db.get("SELECT item_revision AS revision FROM items WHERE id = ? AND deleted IS NULL", id)?.revision !== revision))
@@ -50,7 +52,7 @@ export function receiptFor(c, { name, read }, input) {
         return row ? [[id, row.key, changed.has(id) || writes.has(id), !!row.trashed, PLAIN.includes(name) ? null : row.rev]] : [];
       });
       const items = (Array.isArray(value) ? value : value.topics ?? [value]).filter((each) => each.item_revision !== undefined).map((each) => [each.id, each.item_revision]);
-      db.run("INSERT INTO write_receipts VALUES (?,?,?,?,?,?)", owner, request, digest, at + KEPT, JSON.stringify({ projects, items, layout: name === "organize_workspace" ? value.revision : null, limited: !!c.only }), result);
+      db.run("INSERT INTO write_receipts VALUES (?,?,?,?,?,?)", owner, request, digest, at + KEPT, JSON.stringify({ projects, items, direct: c.direct && [...c.direct], layout: name === "organize_workspace" ? value.revision : null, limited: !!c.only }), result);
     },
   };
 }

@@ -15,7 +15,6 @@ import { guessKind, splitAnswer, splitCapture } from "../src/server/classify.mjs
 import { opening, rankItems } from "../src/shared/search.mjs";
 import { plain } from "../src/web/core/text.js";
 import { openWorkspace } from "../src/server/workspace.mjs";
-import { saveProjectTemplate } from "../src/server/templates.mjs";
 import { applyChanges } from "../src/server/changes.mjs";
 import { project, createProject } from "../src/server/projects.mjs";
 import { addTemporary, keepTemporary } from "../src/server/temporary.mjs";
@@ -214,13 +213,12 @@ test("F16: Markdown imports ignore references inside inline and fenced code", as
   assert.deepEqual(data.links.map(({ from, to }) => [titles.get(from), titles.get(to)]), [["A", "C"]]);
 });
 
-test("E4: copying a subtree or applying a template also checks the final text length", t => {
+test("E4: copying a subtree also checks the final text length", t => {
   const { db, id } = setup(t), body = "[[#1]]".repeat(165000), source = addItem(db, id, { title: "Alt", body });
   for (let n = 0; n < 8; n++) addItem(db, id, { title: "More " + n });
-  const template = saveProjectTemplate(db, { project: id, name: "Vorlage", contents: true });
   const rev = project(db, id).rev;
   const copy = preview => applyChanges(db, id, { expected_revision: rev, operations: [{ op: "copy", id: source.id, parent: null, mode: "subtree" }], preview }, { actor: "Test" });
-  for (const action of [() => createProject(db, "Neu", { templateId: template.id }), () => copy(true), () => copy(false)]) {
+  for (const action of [() => copy(true), () => copy(false)]) {
     assert.throws(action, { status: 400, message: "Text ist zu lang" });
     assert.equal(project(db, id).rev, rev);
     assert.equal(db.get("SELECT count(*) n FROM projects").n, 1);
@@ -328,7 +326,7 @@ test("F04/X10: search result passages and openings handle incomplete links and l
   }
   check("heading", () => assert.ok(splitCapture("# A" + " ".repeat(100_000) + "B")[0].body.endsWith("B")));
   check("classification", () => assert.equal(guessKind("Stand", "wir haben ".repeat(18_000)), "note"));
-  check("decision", () => assert.equal(guessKind("Stand", "wir haben ".repeat(18_000) + "entschieden"), "decision"));
+  check("task", () => assert.equal(guessKind("Aufgabe: Stand", "wir haben ".repeat(18_000)), "task"));
   const item = { id: 1, title: "Treffer", body: "zebra " + "[".repeat(32_000) };
   const [hit] = rankItems([item], { query: "zebra" }).results;
   check("snippet", () => assert.match(hit.describe().excerpt, /zebra/));

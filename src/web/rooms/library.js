@@ -3,6 +3,8 @@
 // leafs through them without opening one.
 import { $, $$, ACTIONS, S, api, ask, cover, createOnce, date, descriptionKey, draw, entryLine, fileUrl, fill, guard, highlight, html, hueOf, icon, inside, isTopic, item, kindIcon, kindName, markdown, moves, openDialog, plain, publicView, reload,
   sourceDescription, sourceDomain, t, tc, tn, toast, trail, update, watch } from "../core.js";
+import { descriptionOf, missingDescription, needsDescription } from "../../shared/descriptions.mjs";
+import { descriptionBlock } from "../entry/descriptions.js";
 import { column, folderRow, rowFor } from "../core/columns.js";
 import { openItem, part } from "../parts.js";
 import { addressArt, roomMark } from "./rooms.js";
@@ -41,7 +43,15 @@ async function newFolder(section, parent) {
 export function bindLibrary(root, room, view, { covers, remember, enter }) {
   // Sources and files may contain the same entry. A DOM node can only be in one of them.
   const covered = new Map();
-  const lib = $(".library", root), { key, label, sign, list: all, formats, folders, tally, way, ink } = room, own = new Map(all.map((entry) => [String(entry.id), entry])), asked = new WeakSet();
+  const lib = $(".library", root), { key, label, sign, list: all, formats: groups, folders, tally, way, ink } = room, own = new Map(all.map((entry) => [String(entry.id), entry])), asked = new WeakSet();
+  let formats = groups, pending;
+  if (!publicView && key === "documents") {
+    const missing = all.filter(missingDescription);
+    if (missing.length) {
+      pending = { id: "missing", name: t("Description needed"), sign: "edit", items: missing };
+      formats = [pending, ...groups];
+    }
+  }
   const known = (at) => (at === "all" || isTopic(item(at)) || formats.some(({ id }) => id === at) ? String(at) : "all");
   Object.assign(view, { query: "", offsets: {}, history: ["all"], step: 0, ...view, at: known(view.at) });
   /** The topic the person is in with all above it, the words of the search, the folders inside and the entries it leaves; then the chosen one, its row and the one being dragged. */
@@ -59,7 +69,7 @@ export function bindLibrary(root, room, view, { covers, remember, enter }) {
     // A search looks into the folders below as well.
     const lies = (above) => !id || (words.length ? above.some((topic) => topic.id === id) : above.at(-1)?.id === id);
     list = (format?.items ?? all).filter((entry) => {
-      const text = words.length > 0 && lower([entry.title, formatLine(entry), entry.url, wayText(way(entry))].join(" "));
+      const text = words.length > 0 && lower([entry.title, formatLine(entry), entry.url, descriptionOf(entry)?.text, wayText(way(entry))].join(" "));
       return lies(way(entry)) && words.every((word) => text.includes(word));
     }).sort((a, b) => (view.alpha ? 0 : b.updated.localeCompare(a.updated)) || names.compare(a.title, b.title) || a.id - b.id);
   }
@@ -93,11 +103,13 @@ export function bindLibrary(root, room, view, { covers, remember, enter }) {
     const line = (entry) => {
       const topic = way(entry).at(-1), where = wayText(way(entry)), located = words.length > 0 || twice.has(entry.title);
       const kind = view.gallery && entry.fileName?.includes(".") ? entry.fileName.split(".").pop().toUpperCase() : formatLine(entry), said = located ? `${kind} · ${where}` : kind;
-      return html`<button class="collection-entry" role="option" aria-selected="false" data-file="${entry.id}" data-id="${entry.id}" draggable="${!publicView}" title="${entry.title} · ${where}">${cover(entry)}<span class="caption"><b>${highlight(entry.title, words)}</b>
-        <small>${highlight(said === entry.title ? kindName(entry) : said, words)}</small></span>${topic && !id && !located && !view.gallery && html`<span class="room-origin" style="--h:${hueOf(topic.id)}">${topic.title}</span>`}</button>`;
+      const description = descriptionOf(entry), missing = !publicView && needsDescription(description), hint = [missing && t("Description needed"), description?.text].filter(Boolean).join(" · ");
+      return html`<button class="collection-entry" role="option" aria-selected="false" data-file="${entry.id}" data-id="${entry.id}" draggable="${!publicView}" title="${entry.title} · ${where}${hint ? " · " + hint : ""}">${cover(entry)}<span class="caption"><b>${highlight(entry.title, words)}</b>
+        <small class="${missing && "needed"}">${highlight(hint || (said === entry.title ? kindName(entry) : said), words)}</small></span>${topic && !id && !located && !view.gallery && html`<span class="room-origin" style="--h:${hueOf(topic.id)}">${topic.title}</span>`}</button>`;
     };
-    const home = html`${folderRow({ id: "all", name: t("All entries"), count: all.length, sign, active: view.at === "all" })}${folders.size > 0 && html`<h4>${t("Topic folders")}</h4>${rows(folders.get(null))}`}
-      <h4>${t("File types")}</h4>${formats.map((each) => folderRow({ ...each, count: each.items.length, active: each === format }))}`;
+    const filterRow = each => folderRow({ ...each, count: each.items.length, active: each === format });
+    const home = html`${folderRow({ id: "all", name: t("All entries"), count: all.length, sign, active: view.at === "all" })}${pending && filterRow(pending)}${folders.size > 0 && html`<h4>${t("Topic folders")}</h4>${rows(folders.get(null))}`}
+      <h4>${t("File types")}</h4>${groups.map(filterRow)}`;
     const empty = !inner.length && !list.length && html`<div class="lib-empty">${icon(words.length ? "search" : "folder", 30)} ${words.length ? t("No matches") : t("This folder is empty.")}${
       !words.length && !publicView && html`<button data-act="capture" data-parent="${id ?? ""}">${t("Import files")}</button>`}</div>`;
     return html`${column("home", tc("library column", "Browse"), home)}${path.slice(0, -1).map((topic) => column(topic.id, topic.title, rows(folders.get(topic.id))))}${
@@ -115,7 +127,7 @@ export function bindLibrary(root, room, view, { covers, remember, enter }) {
       <h3>${shown.title}</h3><p>${formatLine(shown)}</p>
       <div class="lib-actions"><button class="btn primary" data-lib="open">${t("Open")}</button>${tool("look", "expand", t("Quick look (space bar)"))}${file && act("item-download", "download", t("Download"))}${!publicView && act("item-move", "move", t("Move"))}</div>
       <dl><dt>${t("Modified")}</dt><dd>${date(shown.updated)}</dd><dt>${t("Folder")}</dt><dd><button data-lib="reveal">${wayText(way(shown))}</button></dd></dl>
-      ${onMap(shown.id)}${body && (file || url) && html`<p class="lib-summary">${plain(body).slice(0, 480)}</p>`}</div>`;
+      ${descriptionBlock(shown, true)}${onMap(shown.id)}${body && !file && url && html`<p class="lib-summary">${plain(body).slice(0, 480)}</p>`}</div>`;
   }
 
   place();
@@ -218,7 +230,7 @@ export function bindLibrary(root, room, view, { covers, remember, enter }) {
     const [{ viewer, mountViewers, linkCard, mountLinkCards }, { canEdit, editItem }] = await Promise.all([part("viewer"), part("editor")]);
     const top = () => html`${tool("prev", "chevron", t("Back"), off(shown === list[0]))}<span>${list.indexOf(shown) + 1} / ${list.length}</span>${tool("next", "chevron", t("Next"), off(shown === list.at(-1)))}
       <h2 id="dialog-heading" aria-live="polite">${shown.title}</h2><button class="btn primary" value="open">${t("Open")}</button>${tool("close", "x", t("Close preview"))}`;
-    const closed = openDialog(html`<div class="quick-look"><div class="quick-bar">${top()}</div><div class="quick-content" tabindex="-1"></div></div>`, true), [quick] = $("form", dialog).children, content = $(".quick-content", quick);
+    const closed = openDialog(html`<div class="quick-look"><div class="quick-bar">${top()}</div><div class="quick-content" tabindex="-1"></div><div class="quick-summary"></div></div>`, true), [quick] = $("form", dialog).children, content = $(".quick-content", quick);
     function paint() {
       const { file, fileName, url } = shown, mime = shown.mime ?? "";
       const frame = String((file && mime === "image/svg+xml" ? html`<img class="quick-vector" src="${fileUrl(shown)}" alt="${shown.title}">` : viewer(shown)) || "");
@@ -234,11 +246,18 @@ export function bindLibrary(root, room, view, { covers, remember, enter }) {
     }
     function show() {
       draw($(".quick-bar", quick), top());
+      fill($(".quick-summary", quick), descriptionBlock(shown, !!shown.file));
       paint();
       content.scrollTop = 0;
       content.focus(STILL);
     }
-    quick.addEventListener("click", ({ target }) => {
+    quick.addEventListener("click", event => {
+      const { target } = event;
+      if (target.closest("[data-act=describe-entry]")) {
+        event.stopPropagation();
+        dialog.close("describe");
+        return;
+      }
       const name = target.closest("[data-lib]")?.dataset.lib, { id: from } = shown;
       if (name === "close" || target.closest("[data-act=follow], [data-act=versions]")) return close();
       if (name) return leaf(name === "prev" ? -1 : 1) && show();
@@ -258,8 +277,10 @@ export function bindLibrary(root, room, view, { covers, remember, enter }) {
     show();
     // Text from another entry arrives later. Whoever reads on keeps their place.
     watch(quick, () => { const { scrollTop } = content; if (!shown.file && shown.body.includes("[[#")) { paint(); content.scrollTop = scrollTop; } });
-    if (await closed === "open") open();
+    const action = await closed;
     quick.remove();
+    if (action === "open") open();
+    if (action === "describe" && lib.isConnected) await ACTIONS["describe-entry"]({ dataset: { id: shown.id } });
     if (lib.isConnected && !dialog.open && $("#editor").hidden) handOver(opener, row);
   }
   const open = () => openItem(shown.id, { keepPlace: true });

@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import path from "node:path";
 import { blobSize } from "./blobs.mjs";
 import { attach, saveFile } from "./capture.mjs";
+import { describeForAI, fileDescription } from "./descriptions.mjs";
 import { changeProject } from "./changes.mjs";
 import { text as checkedText } from "./values.mjs";
 import { UserError, checkItem, missing } from "./errors.mjs";
@@ -41,7 +42,7 @@ function targetOf(c, value, parent, files) {
   if (parent != null && c.item(parent, true).project !== project) throw new UserError("Das Thema gehört zu einem anderen Projekt.");
   for (const { replace, expected_revision: expected } of files) {
     if (replace === undefined) {
-      if (parent === undefined) throw new UserError("parent fehlt: Neue Dateien werden immer einem konkreten Thema zugeordnet (IDs aus get_briefing, Abschnitt Struktur).");
+      if (parent === undefined) throw new UserError("parent fehlt: Neue Dateien brauchen die ID des Themas, an das sie gehören (inspect_project view=structure), oder null, wenn sie das ganze Projekt betreffen.");
       continue;
     }
     const old = c.item(replace, true);
@@ -57,7 +58,7 @@ function targetOf(c, value, parent, files) {
 function describe(db, entry, byId) {
   const topics = [];
   for (let above = byId.get(entry.parent); above; above = byId.get(above.parent)) topics.unshift(`[#${above.id}] ${above.title}`);
-  return { id: entry.id, item_revision: entry.item_revision, title: entry.title, name: entry.fileName, mime: entry.mime, size: blobSize(db, entry.file), sha256: entry.file, topic: topics.join(" › "), updated: entry.updated };
+  return { ...describeForAI(entry), id: entry.id, item_revision: entry.item_revision, title: entry.title, name: entry.fileName, mime: entry.mime, size: blobSize(db, entry.file), sha256: entry.file, topic: topics.join(" › "), updated: entry.updated };
 }
 const mapOf = (entries) => new Map(entries.map((entry) => [entry.id, entry]));
 
@@ -67,8 +68,8 @@ function store(c, project, parent, files, mode, summary) {
   if (mode === "import" && files.some(({ replace }) => replace)) throw new UserError("Import kann keinen Anhang ersetzen.");
   const { entries, undo_token, revision: now } = changeProject(db, project, undefined, () => {
     const before = mapOf(itemsOf(db, project));
-    const stored = files.flatMap(({ name, title, mime_type: mime, bytes, replace, upload }) => (mode === "import" ? attach(db, project, { name, mime, bytes, parent }, by)
-      : [saveFile(db, project, { name, title, mime, bytes, parent, replace, origin: actor }, { ...by, limit: upload ? MAX_UPLOAD : MAX_FILE })]));
+    const stored = files.flatMap(({ name, title, description, mime_type: mime, bytes, replace, upload }) => (mode === "import" ? attach(db, project, { name, mime, bytes, parent, description }, by)
+      : [saveFile(db, project, { name, title, mime, bytes, parent, replace, description, origin: actor }, { ...by, limit: upload ? MAX_UPLOAD : MAX_FILE })]));
     for (const entry of stored) {
       if (before.has(entry.id)) changes.updated.push({ before: before.get(entry.id), after: entry });
       else changes.created.push(entry);
@@ -84,11 +85,11 @@ const saveInput = (local) => input(["project", "files"], {
   project: projectRef, parent: { ...nullable(id), description: "Thema (Eintrags-ID) oder null für die Projektebene. Pflicht für neue Dateien." },
   mode: { ...choice("attachment", "import"), description: "import verwendet die Regeln des Boards für Markdown, Text, CSL-JSON und BibTeX." },
   files: array({ type: "object", additionalProperties: false, properties: {
-    name: { ...label(280), description: "Dateiname mit Endung, z. B. entwurf.png oder bericht.md (bei path standardmäßig der Name der Datei)" }, title: { type: "string", maxLength: 500, description: "Optional: Titel des Eintrags" },
-    mime_type: { type: "string", maxLength: 200 }, expected_revision: revision, replace: { ...id, description: "Optional: ID eines Eintrags mit Anhang, dessen Datei ersetzt wird" }, ...contentFields, upload: token, ...(local && { path: localPath }),
+    name: { ...label(280), description: "Dateiname mit Endung, z. B. entwurf.png oder bericht.md (bei path standardmäßig der Name der Datei)" }, title: { type: "string", maxLength: 500, description: "Titel des Eintrags: was zu sehen ist oder worum es geht. Ohne Angabe steht dort der Dateiname." },
+    description: fileDescription, mime_type: { type: "string", maxLength: 200 }, expected_revision: revision, replace: { ...id, description: "Optional: ID eines Eintrags mit Anhang, dessen Datei ersetzt wird" }, ...contentFields, upload: token, ...(local && { path: localPath }),
   }, oneOf: sources(local).map((source) => ({ required: [source] })) }, 10, 1),
 });
-const saveDescription = (local) => `Speichert eine oder mehrere Dateien dauerhaft in Astwerk, jeweils als Eintrag unter dem Thema parent, oder ersetzt mit replace den Anhang eines vorhandenen Eintrags (Eintrag und Ort bleiben). Je Datei genau eine Quelle: ${sources(local).join(", ")}. Erlaubt: ${ACCEPTED}. Astwerk prüft den tatsächlichen Dateityp. Nur auf ausdrückliche Anweisung verwenden. ${local ? "Für vorhandene Dateien den freigegebenen Originalpfad verwenden." : "Für Chat-Anhänge das native Dateiwerkzeug verwenden, falls angeboten. Keine Vorschauen oder erfundenen Base64-Daten einsetzen."}`;
+const saveDescription = (local) => `Speichert eine oder mehrere Dateien dauerhaft in Astwerk, jeweils als Eintrag unter dem Thema parent, oder ersetzt mit replace den Anhang eines vorhandenen Eintrags (Eintrag und Ort bleiben). Jede Datei braucht eine description, auch beim Ersetzen. Je Datei genau eine Quelle: ${sources(local).join(", ")}. Erlaubt: ${ACCEPTED}. Astwerk prüft den tatsächlichen Dateityp. Nur für Dateien, die die Person hier haben will. Zeigt ein Screenshot, was zu tun ist, gehört der Wunsch in eine Aufgabe und das Bild an dasselbe Thema; verbinde beide mit link_items (relates). ${local ? "Für vorhandene Dateien den freigegebenen Originalpfad verwenden." : "Für Chat-Anhänge das native Dateiwerkzeug verwenden, falls angeboten. Keine Vorschauen oder erfundenen Base64-Daten einsetzen."}`;
 export const saveFiles = (summary) => ({
   description: saveDescription(false), input: saveInput(false), variant: ({ localFiles }) => (localFiles ? { description: saveDescription(true) + " Über stdio höchstens 40 MiB pro JSON-Nachricht. Größere Mengen aufteilen.", input: saveInput(true) } : null),
   run(c, { project: value, parent, files, mode }) {
@@ -99,22 +100,22 @@ export const saveFiles = (summary) => ({
 
 /** Files a chat app hands over beside the call, without the model writing out their bytes (MCP files draft). */
 export const inlineFiles = (summary) => ({
-  name: "save_mcp_files", title: "Originaldateien aus dem Chat speichern", description: `Nur auf ausdrücklichen Wunsch. Die Anwendung übergibt die Originaldateien direkt, insgesamt bis ${MAX_INLINE} Bytes. Erlaubt: ${ACCEPTED}.`,
+  name: "save_mcp_files", title: "Originaldateien aus dem Chat speichern", description: `Nur auf ausdrücklichen Wunsch. Je Datei description zu Inhalt und Themenbezug angeben. Die Anwendung übergibt die Originaldateien direkt, insgesamt bis ${MAX_INLINE} Bytes. Erlaubt: ${ACCEPTED}.`,
   input: input(["project", "parent", "files"], { project: projectRef, parent: nullable(id), files: array({ type: "object", "x-mcp-file": { maxSize: MAX_INLINE }, required: ["id", "mimeType", "size"], additionalProperties: false, properties: {
-    id: label(128), name: { type: "string" }, mimeType: { type: "string" }, size: number(0, MAX_INLINE),
+    id: label(128), description: fileDescription, name: { type: "string" }, mimeType: { type: "string" }, size: number(0, MAX_INLINE),
     digest: { type: "object", required: ["algorithm", "value"], properties: { algorithm: { const: "sha-256" }, value: { type: "string" } } }, data: { type: "string", maxLength: Math.ceil(MAX_INLINE / 3) * 4 },
   } }, 10, 1) }),
   run(c, { project: value, parent, files }) {
     const project = targetOf(c, value, parent, files);
     if (new Set(files.map((file) => file.id)).size < files.length) throw new UserError("Doppelte Datei-ID.");
     if (files.reduce((sum, { size }) => sum + size, 0) > MAX_INLINE) throw new UserError("Gesamtgröße der Dateien überschritten.", 413);
-    return store(c, project, parent, files.map(({ name, mimeType: mime_type, size, digest, data }) => {
+    return store(c, project, parent, files.map(({ name, description, mimeType: mime_type, size, digest, data }) => {
       if (!size) throw new UserError("Die Datei ist leer.");
       if (data === undefined) throw new UserError("Die Anwendung muss die Originalbytes inline übermitteln.");
       const bytes = Buffer.from(data, "base64");
       if (bytes.length !== size || bytes.toString("base64") !== data) throw new UserError("Dateigröße oder Kodierung stimmt nicht.");
       if (digest && createHash("sha256").update(bytes).digest("base64url") !== digest.value) throw new UserError("SHA-256 der Datei stimmt nicht.");
-      return { name, mime_type, bytes };
+      return { name, description, mime_type, bytes };
     }), undefined, summary);
   },
 });

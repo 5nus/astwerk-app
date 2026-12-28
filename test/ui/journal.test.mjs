@@ -36,14 +36,14 @@ async function journal(t, { section = "diary", name = "Archive", ...more } = {})
 
 test("the cover leads to a blank first page, and what happened is summed up with its evidence", async (t) => {
   const { page, id, url, add, call, open, act, save, field, reads, columns } = await journal(t, { section: "" }), meta = page.locator(".diary-meta");
-  await add("Fire of 1893", { kind: "finding", body: "On a Tuesday." });
+  await add("Fire of 1893", { body: "On a Tuesday." });
   await open("");
   await meta.first().filter({ hasText: "2 changes not written up yet" }).waitFor();
   await page.locator(".binding").click();
   await page.locator(".diary-empty").waitFor();
   assert.match(page.url(), new RegExp(`/p/${id}/control/diary$`));
   await act("diary-update").click();
-  assert.match(await page.locator(".diary-evidence").innerText(), /E\d+ · You\s*Finding “Fire of 1893” was added\.\s*On a Tuesday\.\s*Reason not documented\./);
+  assert.match(await page.locator(".diary-evidence").innerText(), /E\d+ · You\s*Note “Fire of 1893” was added\.\s*On a Tuesday\.\s*Reason not documented\./);
   assert.equal(await page.locator(".diary-evidence button").count(), 0, "nothing leads away from what is being written");
   await field.fill("For the **archive** we plan a trial.");
   await save();
@@ -81,6 +81,18 @@ test("versions stay readable, the newest is written on, and a summary can be rel
   await reads("Second version");
   assert.equal(await page.locator("[data-diary-edit]").count(), 1);
   assert.equal((await call("GET", `${url}/diary/index`))[0].revision, 2);
+});
+
+test("a page leads to the entries it names, and a saved copy has their titles", async (t) => {
+  const { page, add, write, open, text, reads } = await journal(t), { id } = await add("Fire of 1893");
+  await write("2026-07-01", `We asked the museum about [[#${id}]] and about [[#99999]].`);
+  await open();
+  await reads("We asked the museum about Fire of 1893 and about #99999 (not available).");
+  const [saved] = await Promise.all([page.waitForEvent("download"), page.locator("[data-diary-download]").click()]);
+  assert.equal(fs.readFileSync(await saved.path(), "utf8"), "We asked the museum about “Fire of 1893” and about (Entry #99999, not included).");
+  await text.getByRole("button", { name: "Fire of 1893" }).click();
+  await page.locator("#editor").waitFor();
+  assert.equal(await page.locator("#ed-title").inputValue(), "Fire of 1893");
 });
 
 test("folders lead by year, month and day, with the mouse and the keys, and the place is remembered", async (t) => {
@@ -211,19 +223,21 @@ test("ten thousand days open at once, with one page fetched", async (t) => {
 
 test("the development tells changes in whole sentences, by the titles entries have", async (t) => {
   const { page, id, add, edit, ask, open } = await journal(t), list = page.locator(".dev-list"), topic = await add("Statics", { kind: "topic" });
-  const larch = await add("Larch holds", { kind: "finding", parent: topic.id, body: "Twelve metres." }), steel = await add("Steel is needed", { kind: "finding", parent: topic.id }), order = await add("Order beams", { kind: "task", parent: topic.id }), book = await add("Timber book", { kind: "source", url: "https://example.org/timber", parent: topic.id });
-  await edit(larch.id, { body: "Fourteen metres.", title: "Larch holds more", certainty: "confirmed" });
-  await edit(steel.id, { certainty: "outdated", successor: larch.id });
+  const larch = await add("Larch holds", { parent: topic.id, body: "Twelve metres." }), order = await add("Order beams", { kind: "task", parent: topic.id }), book = await add("Timber book", { kind: "source", url: "https://example.org/timber", parent: topic.id });
+  await edit(larch.id, { body: "Fourteen metres.", title: "Larch holds more" });
   await ask("record_project_outcome", { project: id, kind: "decision", stage: "decided", text: "We build with larch.", rationale: "It holds.", items: [order.id], sources: [book.id], request_id: crypto.randomUUID() });
   await open();
   await page.locator(".development summary").click();
-  await list.locator("section").nth(7).waitFor();
+  await list.locator("section").nth(5).waitFor();
   const text = (await list.innerText()).replace(/\s+/g, " ");
-  for (const sentence of ["Decision (decided): We build with larch. Based on: “Timber book” Concerns: “Order beams” Rationale It holds.", "The text of “Larch holds more” was revised. It was renamed from “Larch holds” to “Larch holds more”. Its assessment changed from without assessment to confirmed. Previously Twelve metres. Now: Fourteen metres.",
-    "Finding “Steel is needed” was reassessed. Its assessment changed from without assessment to outdated. It was replaced by “Larch holds more”.", "Task “Order beams” was added. Status: open.", "Versions of “Timber book” Open source “Timber book”"]) assert.ok(text.includes(sentence), `${sentence}\n\n${text}`);
+  for (const sentence of ["Rationale It holds. We build with larch. Based on: “Timber book” Concerns: “Order beams”", "The text of “Larch holds more” was revised. It was renamed from “Larch holds” to “Larch holds more”. Previously Twelve Now: Fourteen metres.",
+    "Task “Order beams” was added. Status: open."]) assert.ok(text.includes(sentence), `${sentence}\n\n${text}`);
   assert.doesNotMatch(text, /#\d/, "no entry is only a number");
+  assert.match(await list.locator("del").innerText(), /Twelve/);
+  assert.match(await list.locator("ins").innerText(), /Fourteen/);
+  await list.locator(".dev-evidence summary").first().click();
+  assert.match((await list.innerText()).replace(/\s+/g, " "), /Versions of “Timber book” Open source “Timber book”/);
   assert.equal(await page.locator(".dev-more").isVisible(), false, "there are no older events");
-  assert.match(await page.locator(".dev-standing").innerText(), /Earlier “Steel is needed”\s*Today It was replaced by “Larch holds more” \(marked as confirmed\)\./);
   await page.locator('.development [name="category"]').selectOption("outcomes");
   await until(async () => await list.locator("section").count() === 1);
   await list.locator(".jr-ref", { hasText: "Order beams" }).click();
@@ -277,12 +291,12 @@ test("the log says who changed what and why, and leads to what is still there", 
   const { page, id, add, edit, erase, ask, open, said, logged, entries, act } = await journal(t, { section: "rules" }), topic = await add("Statics", { kind: "topic" }), order = await add("Order beams", { kind: "task", parent: topic.id }), gone = await add("Sketch");
   await edit(order.id, { status: "done" });
   await erase(gone.id);
-  await ask("add_items", { project: id, purpose: "Keep the questions", reason: "They get lost", items: ["Who?", "When?", "Where?", "Why?"].map((title) => ({ title, kind: "question", parent: topic.id })) });
+  await ask("add_items", { project: id, purpose: "Keep the questions", reason: "They get lost", items: ["Who?", "When?", "Where?", "Why?"].map((title) => ({ title, kind: "task", parent: topic.id })) });
   await ask("record_project_outcome", { project: id, kind: "decision", stage: "planned", text: "We build with larch.", request_id: crypto.randomUUID() });
   await open();
   await logged("We build with larch.");
-  assert.deepEqual((await said()).slice(0, 3), ["planned · We build with larch.", "4 changes: 4 created", "Note “Sketch” deleted"]);
-  assert.deepEqual([await page.locator(".jr-why").textContent(), await page.locator(".jr-summary").first().innerText()].map((text) => text.trim()), ["Keep the questions – They get lost", "Question “Who?” created\nQuestion “When?” created\nQuestion “Where?” created\nand 1 more"]);
+  assert.deepEqual((await said()).slice(0, 3), ["We build with larch.", "4 changes: 4 created", "Note “Sketch” deleted"]);
+  assert.deepEqual([await page.locator(".jr-why").textContent(), await page.locator(".jr-summary").first().innerText()].map((text) => text.trim()), ["Keep the questions – They get lost", "Task “Who?” created\nTask “When?” created\nTask “Where?” created\nand 1 more"]);
   assert.match(await page.locator(".jr-day h3").textContent(), /^Today · \w+, \w+ \d+, \d{4}$/);
   const details = entries.nth(1).locator(".jr-more");
   await details.locator("summary").click();
@@ -433,4 +447,122 @@ test("reasons are quoted in the language of the page, and nothing moves for thos
   await open("diary");
   await reads("Ruhe");
   assert.ok(await page.locator(".paper .md").evaluate((el) => parseFloat(getComputedStyle(el).animationDuration)) < .001);
+});
+test("Work and Journal show the actual change past character 400, escape it and keep a batch of 108 reviewable", async t => {
+  const { page, id, url, add, ask, open, call, app, project } = await journal(t);
+  const topic = await add("Statik", { kind: "topic" }), other = await add("Logistics", { kind: "topic" });
+  const start = "Identical introduction. ".repeat(40);
+  const note = await add("Height", { parent: topic.id, body: start + "Twelve metres." });
+  for (const batch of [50, 50, 7]) await ask("add_items", { project: id, items: Array.from({ length: batch }, (_, i) =>
+    ({ kind: i % 2 ? "note" : "task", title: "Plan " + i, parent: other.id, body: "Prepare the scaffold for the inspection." })) });
+  await ask("update_item", { id: note.id, expected_revision: note.item_revision, body: start + "Fourteen metres. <img src=x>", reason: "New survey" });
+  const requested = [];
+  page.on("request", r => { if (r.url().includes("/history/review")) requested.push(new URL(r.url()).searchParams.getAll("item")); });
+  await open("work");
+  const queue = page.locator(".review-queue:has(.review-line)"), row = queue.locator(".review-line", { hasText: "Height" });
+  await row.locator("ins", { hasText: "Fourteen" }).waitFor();
+  assert.equal(await row.locator("ins", { hasText: "<img src=x>" }).count(), 1);
+  assert.match(await row.innerText(), /Helper \(MCP\)[\s\S]*Twelve[\s\S]*Fourteen[\s\S]*New survey/);
+  assert.doesNotMatch(await row.innerText(), /Identical introduction\. Identical introduction\. Identical/);
+  assert.equal(await row.locator("img").count(), 0);
+  assert.equal(await queue.locator(".review-line").count(), 24);
+  assert.equal(await queue.locator(".review-pages [role=status]").first().innerText(), "1–24 of 108");
+  assert.match(await queue.locator("h4", { hasText: "Logistics" }).innerText(), /23 of 107/);
+  assert.deepEqual(requested.map(list => list.length), [24]);
+  await queue.getByRole("button", { name: "Next", exact: true }).first().click();
+  await queue.locator(".review-pages [role=status]", { hasText: "25–48 of 108" }).first().waitFor();
+  await queue.locator("[data-review-filter=branch]").selectOption(String(topic.id));
+  await row.locator("del").waitFor();
+  assert.equal(await queue.locator(".review-line").count(), 1);
+  assert.deepEqual(await call("GET", `/api/projects/${project}/history/review?item=${note.id}`), [], "foreign IDs never return an excerpt");
+  assert.equal((await app.call("GET", url + "/history/review?item=1.5")).status, 400);
+  assert.equal((await app.call("GET", url + "/history/review?" + "item=1&".repeat(25))).status, 400);
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert.ok(await queue.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+  await row.click();
+  await page.locator("#dialog .revision").first().waitFor();
+  await page.keyboard.press("Escape");
+  await open("diary");
+  await page.locator(".development > summary").click();
+  const list = page.locator(".dev-list");
+  await list.locator("ins").first().waitFor();
+  assert.match(await list.locator("ins").first().innerText(), /Fourteen/);
+  assert.equal(await list.locator("img").count(), 0);
+  const more = list.locator(".dev-extra").first();
+  assert.equal(await more.evaluate(el => el.open), false);
+  await more.locator("summary").click();
+  assert.ok(await more.locator(".dev-change").first().isVisible());
+  const batch = list.locator("section", { hasText: "50 changes: 50 created" }).first();
+  assert.equal(await batch.locator(".dev-change").count(), 40);
+  await batch.locator(".dev-extra summary").click();
+  await batch.locator("[data-dev-page]").click();
+  await batch.locator(".dev-change").nth(49).waitFor();
+  assert.equal(await batch.locator(".dev-change").count(), 50);
+  assert.equal(await batch.locator("[data-dev-page]").count(), 0);
+  assert.equal((await app.call("GET", url + "/diary/development?offset=40")).status, 400);
+  const event = (await call("GET", url + "/diary/development")).events.find(e => e.more);
+  const filtered = await call("GET", url + "/diary/development?event=" + event.id + "&offset=20&category=work");
+  assert.equal(filtered.events[0].changes.length, 5);
+  assert.ok(filtered.events[0].changes.every(change => change.kind === "task"));
+  assert.deepEqual((await call("GET", `/api/projects/${project}/diary/development?event=${event.id}&offset=20`)).events, []);
+});
+test("Work shows current AI assignments separately from changes awaiting review", async t => {
+  const { page, ask, add, open } = await journal(t);
+  const task = await add("Check roof load", { kind: "task", status: "open" });
+  await ask("task_claim", { id: task.id, action: "claim", expected_work_revision: 0, expected_revision: task.item_revision, secret: "b".repeat(64) });
+  await open("work");
+  const section = page.locator(".cc-pending");
+  await section.locator(".review-line").waitFor();
+  assert.match(await section.innerText(), /Check roof load[\s\S]*In progress/);
+  assert.equal(await page.locator(".review-queue").count(), 0);
+  assert.doesNotMatch(await section.innerText(), /[a-f0-9]{64}/);
+});
+test("the summary itself and changes to it are visible in Work and in both Journal views", async t => {
+  const { page, id, url, ask, open, call, act } = await journal(t);
+  const first = "Safety check before removing the red beam on Friday.", next = "Safety check before removing the blue beam on Monday.";
+  const [doc] = await ask("add_items", { project: id, items: [{ title: "Test", kind: "document", parent: null, description: first }] });
+  await open("work");
+  const change = page.locator(".review-queue .change-text");
+  await change.getByText("Summary", { exact: true }).waitFor();
+  assert.ok((await change.innerText()).includes(first));
+  await ask("update_item", { id: doc.id, description: next, expected_revision: doc.item_revision });
+  await page.reload();
+  await change.locator("del").nth(1).waitFor();
+  assert.match(await change.innerText(), /red[\s\S]*blue beam on [\s\S]*Friday[\s\S]*Monday/);
+  assert.doesNotMatch((await change.locator("del, ins").allTextContents()).join(" "), /beam on/);
+  const board = await call("GET", url + "/diary/context");
+  assert.ok(board.events.some(event => event.changes.some(change => change.summaryPreview?.removed === "red beam on Friday")));
+  await open("diary");
+  await page.locator(".development > summary").click();
+  await page.locator(".dev-list .change-text ins", { hasText: "blue" }).waitFor();
+  await act("diary-update").click();
+  await page.locator(".diary-evidence ins", { hasText: "blue" }).waitFor();
+  await page.locator("#diary-write").fill("Updated the safety check before removing the beam.");
+  await page.locator("#dialog .accent").click();
+  await page.locator("#dialog").waitFor({ state: "hidden" });
+});
+test("Work and the log attribute a vision comparison to the completed AI edit even after a later manual edit", async t => {
+  const { page, id, url, add, edit, ask, open, call, entries } = await journal(t);
+  const task = await add("Scans", { kind: "task", status: "open" });
+  const vision = url + "/context/vision", reference = "Keep the originals.";
+  await call("PUT", vision, { expected_revision: (await call("GET", vision)).revision, vision: reference, confirmed: true });
+  const { vision_key } = await ask("project_context", { project: id, view: "vision" });
+  const approach = "Work on a copy of the archive.", result = "All originals remain intact.";
+  const completed = await ask("update_item", { id: task.id, status: "done", expected_revision: task.item_revision,
+    body: "Protected copies", vision_check: { vision_key, reference, approach, result, aligned: true } });
+  assert.equal(completed.status, "done");
+  await edit(task.id, { body: "Later human correction" });
+  await open("work");
+  const check = page.locator(".review-vision");
+  await check.locator("summary").click();
+  const line = page.locator(".review-line");
+  assert.match(await line.innerText(), /Protected copies/);
+  assert.match(await line.innerText(), /Edited again since then/);
+  assert.doesNotMatch(await line.innerText(), /Later human correction/);
+  for (const text of [reference, approach, result]) assert.ok((await check.innerText()).includes(text));
+  await open("rules");
+  const proof = page.locator(".jr-vision");
+  await entries.filter({ has: proof }).locator(".jr-more summary").click();
+  assert.equal(await proof.count(), 1);
+  assert.deepEqual(await proof.locator("dd").allTextContents(), [reference, approach, result]);
 });

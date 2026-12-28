@@ -69,7 +69,7 @@ function headline({ events, changes, total }) {
   const [{ outcome, errorStatus: status, outcomeNote: note, journal, changed, contentChanged }] = events, operation = eventName(events[0]);
   if (outcome === "error") return html`${t("Failed attempt: {operation}", { operation })}${status && html` <span class="jr-dim">${t("(status {status})", { status })}</span>`}`;
   if (outcome === "preview") return t("Preview, not saved: {operation}", { operation });
-  if (note) return `${stageName(note.stage)} · ${note.text}`;
+  if (note) return note.stage ? `${stageName(note.stage)} · ${note.text}` : note.text;
   if (journal) return journal.zone ? t("Project time zone changed") : t("Journal saved · version {version}", { version: journal.revision });
   if (!changed) return t("Read: {operations}", { operations: operations(events) });
   if (total) return total > 1 ? tally({ changes, total }) : describe(changes[0], named);
@@ -82,6 +82,8 @@ function details({ key, events, changes, total }, read, why) {
     [t("Version")]: once(events.map(({ version }) => version)).sort((a, b) => a - b).join(", "), [t("Rationale")]: why.join(" / ") || t("not stated") };
   return fold(key, html`${icon("chevron", 13)} ${t("Details")}`, html`${rows.length > 0 && html`<ul class="jr-list">${rows}</ul>`}${reads && read.cut && dim(t("The log lists only the first entries of each access."))}${
     total > changes.length && dim(t("{count} more changes of this version are listed in the version history of the entries.", { count: total - changes.length }))}
+    ${events.map(({ visionCheck: check }) => check && html`<dl class="jr-meta jr-vision"><dt>${t("Project vision")}</dt><dd><q>${check.reference}</q></dd>
+      <dt>${t("Approach")}</dt><dd>${check.approach}</dd><dt>${t("Result")}</dt><dd>${check.result}</dd></dl>`)}
     <dl class="jr-meta">${Object.entries(facts).map(([name, fact]) => fact && html`<dt>${name}</dt><dd>${fact}</dd>`)}</dl>`, "jr-more");
 }
 function entry(group) {

@@ -58,7 +58,7 @@
   tr:is(:hover, .active) { &, + tr { --hair: transparent; } }
   tr:hover td { background-color: var(--hover); }
   tr:is(.active, :has([data-pick]:checked)) td { background-color: var(--accent-soft); }
-  .c-pick { width: 38px; padding: 0; } .c-topic { width: 22%; } .c-type { width: 116px; } .c-status { width: 112px; }
+  .c-pick { width: 38px; padding: 0; } .c-topic { width: 22%; } .c-type { width: 116px; }
   :is(.c-updated, .c-created, .c-origin) { width: 104px; } :is(.c-updated, .c-created) { font-variant-numeric: tabular-nums; }
   .cn-open { display: flex; align-items: center; gap: 11px; width: 100%; height: 46px; font-size: 14.5px; font-weight: 520; color: var(--text);
     &:focus-visible { outline-offset: -2px; border-radius: var(--r-sm); }
@@ -126,7 +126,7 @@
 }
 @container main (max-width: 1080px) { .cn-table .c-created { display: none; } }
 @container main (max-width: 940px) { .cn-table .c-origin { display: none; } }
-@container main (max-width: 780px) { .cn-table { :is(.c-type, .c-status) { display: none; } .c-topic { width: 32%; } } }
+@container main (max-width: 780px) { .cn-table { .c-type { display: none; } .c-topic { width: 32%; } } }
 @container main (max-width: 560px) {
   .cn-table {
     .c-topic { display: none; }

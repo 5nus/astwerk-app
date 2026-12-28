@@ -83,7 +83,11 @@ test("a dashboard topic gives Escape to the editor and menu before going back", 
   const add = body => call("POST", `/api/projects/${project}/items`, body);
   const { id } = await add({ kind: "topic", title: "Apples", parent: null });
   await add({ kind: "note", title: "Harvest", parent: id });
+  await add({ kind: "task", title: "Pick the apples", parent: id });
   await open("dashboard");
+  const tasks = page.locator(".dash .td-browser");
+  await tasks.locator("[data-folder] .td-main", { hasText: "Apples" }).click();
+  await tasks.locator(".todo-title", { hasText: "Pick the apples" }).waitFor();
   const row = page.locator(`.outline [data-topic="${id}"]`);
   await row.click({ button: "right" });
   await page.locator("#menu [data-act=topic-open]").click();
@@ -97,6 +101,8 @@ test("a dashboard topic gives Escape to the editor and menu before going back", 
   assert.ok(await page.locator(".topic-page").isVisible());
   await page.keyboard.press("Escape");
   await row.waitFor();
+  assert.equal(await tasks.locator(".td-column").count(), 1, "returning from a topic also starts at the top of the task folders");
+  assert.equal(await tasks.locator(".td-active").count(), 0);
   for (const leave of [() => page.keyboard.press("Alt+ArrowUp"), () => page.locator("#top [data-act=home]").click()]) {
     await row.locator(".ol-go").click();
     await page.locator(".topic-page").waitFor();
@@ -198,10 +204,31 @@ test("the active dashboard row follows the editor through switches, external edi
 async function enter({ page, open }, room) {
   await open();
   await page.locator(`.zone > [data-key="${room}"]`).waitFor({ state: "attached" });
+  await into({ page }, room);
+}
+
+async function into({ page }, room) {
   await page.locator("#top [data-act=areas]").click();
   await page.locator(`#menu [data-section="${room}"], #menu [data-key="${room}"]`).click();
   await page.locator(`#stage[data-room="${room}"] .reading h2`).first().waitFor({ state: "attached" });
 }
+
+test("in an open branch the rooms begin with what belongs to it", async t => {
+  const { page, open, call } = await astwerk(t), items = [{ id: 1, title: "Roof", kind: "topic", parent: null }, { id: 2, title: "Cellar", kind: "topic", parent: null }, { id: 3, title: "Beams", kind: "topic", parent: 1 },
+    { id: 4, title: "Tile catalogue", kind: "source", parent: 1, url: "https://example.org/tiles" }, { id: 5, title: "Timber prices", kind: "source", parent: 3, url: "https://example.org/timber" }, { id: 6, title: "Damp report", kind: "source", parent: 2, url: "https://example.org/damp" }];
+  const { id } = await call("POST", "/api/import", { format: "astwerk", version: 1, project: { name: "House" }, items, links: [] }), topics = Object.fromEntries((await call("GET", `/api/projects/${id}`)).items.map((entry) => [entry.title, entry.id]));
+  const files = page.locator(".collection[data-section=sources] .lib-column:last-child [data-file] b"), folders = page.locator(".collection[data-section=sources] .lib-column:last-child [data-folder-id]"), tool = (name) => page.locator(`.collection[data-section=sources] [data-lib="${name}"]`);
+  const branch = async (title) => { await open(title ? `tree/${topics[title]}` : "tree", id); await into({ page }, "sources"); };
+  await branch("Roof");
+  await until(async () => (await files.allTextContents()).join() === "Tile catalogue");
+  assert.match(await folders.first().textContent(), /Beams/);
+  await tool("back").click();
+  assert.deepEqual((await files.allTextContents()).sort(), ["Damp report", "Tile catalogue", "Timber prices"], "the rest is one step away");
+  await branch("Cellar");
+  await until(async () => (await files.allTextContents()).join() === "Damp report");
+  await branch("");
+  await until(async () => (await files.count()) === 3);
+});
 
 test("offscreen dashboard entries stay reachable by keyboard and keep their scroll position", async t => {
   const { page, open, call } = await astwerk(t);
@@ -224,7 +251,7 @@ test("offscreen dashboard entries stay reachable by keyboard and keep their scro
   assert.ok(await last.evaluate(button => button === document.activeElement && button.getBoundingClientRect().bottom <= innerHeight));
 });
 
-test("the inbox unfolds topics and subtopics without moving tasks or double counting shared ones", async t => {
+test("folders follow the mind map without moving tasks or double counting shared ones", async t => {
   const { page, open, call, project } = await astwerk(t, { language: "de" });
   const add = (kind, title, parent = null) => call("POST", `/api/projects/${project}/items`, { kind, title, parent });
   const trees = await add("topic", "Obst"), fruit = await add("topic", "Kirschen", trees.id), apples = await add("topic", "Äpfel", trees.id);
@@ -235,27 +262,32 @@ test("the inbox unfolds topics and subtopics without moving tasks or double coun
   ] });
   const before = await rev();
   await open("dashboard");
-  const folder = id => page.locator(`.td-browser [data-group="${id}"]`), rows = id => page.locator(`.td-browser [data-task="${id}"]`);
-  assert.deepEqual(await page.locator(".td-browser [data-group] span").allTextContents(), ["Obst", "Kirschen", "Äpfel", "Ohne Thema"]);
+  const folder = id => page.locator(`.td-browser [data-folder="@topic:${id}"] .td-main`), rows = id => page.locator(`.td-browser [data-task="${id}"]`);
+  assert.deepEqual(await page.locator(".td-browser [data-folder] span").allTextContents(), ["Obst"]);
   assert.equal(await folder(trees.id).locator("small").textContent(), "0/2");
-  assert.equal(await rows(spray.id).count(), 2);
-  await folder(fruit.id).press("ArrowLeft");
-  assert.equal(await rows(prune.id).count(), 0);
-  assert.equal(await rows(spray.id).count(), 1);
-  await folder(fruit.id).press("ArrowLeft");
-  assert.ok(await folder(trees.id).evaluate(el => el === document.activeElement));
-  await page.keyboard.press("ArrowLeft");
-  assert.equal(await rows(spray.id).count(), 0);
   assert.equal(await rows(misc.id).count(), 1);
-  await page.keyboard.press("ArrowRight");
-  await page.keyboard.press("ArrowRight");
+  assert.equal(await rows(spray.id).count(), 0);
+  await folder(trees.id).press("ArrowRight");
+  assert.deepEqual(await page.locator(".td-column:last-child [data-folder] span").allTextContents(), ["Kirschen", "Äpfel"]);
   assert.ok(await folder(fruit.id).evaluate(el => el === document.activeElement));
   await page.keyboard.press("ArrowRight");
   assert.equal(await rows(prune.id).count(), 1);
+  assert.equal(await rows(spray.id).count(), 1);
+  await page.keyboard.press("ArrowLeft");
+  assert.equal(await rows(prune.id).count(), 0);
+  assert.ok(await folder(fruit.id).evaluate(el => el === document.activeElement));
+  await page.keyboard.press("ArrowLeft");
+  assert.ok(await folder(trees.id).evaluate(el => el === document.activeElement));
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowRight");
+  assert.equal(await rows(spray.id).count(), 1);
+  assert.equal(await rows(prune.id).count(), 0);
   assert.equal(await rev(), before);
-  await rows(spray.id).first().locator(".todo-check").click();
+  await rows(spray.id).locator(".todo-check").click();
   await until(async () => await folder(trees.id).locator("small").textContent() === "1/2");
-  assert.equal(await rows(spray.id).locator('[aria-checked="true"]').count(), 2);
+  await folder(fruit.id).click();
+  assert.equal(await rows(spray.id).locator('[aria-checked="true"]').count(), 1);
   assert.deepEqual((await call("GET", `/api/projects/${project}`)).todos, { folders: [], assignments: {} });
 
   await open();
@@ -270,11 +302,13 @@ test("the inbox unfolds topics and subtopics without moving tasks or double coun
   assert.ok(await rows(prune.id).isVisible());
   assert.ok((await rows(prune.id).boundingBox()).x > (await folder(fruit.id).boundingBox()).x);
   await page.locator('.td-filter [data-status="done"]').click();
-  assert.equal(await folder(trees.id).locator("small").textContent(), "1/1");
+  assert.equal(await folder(trees.id).locator("small").textContent(), "1/2", "the folder keeps its total when filtering rows");
+  assert.equal(await rows(prune.id).count(), 0);
+  assert.equal(await rows(spray.id).count(), 1);
   assert.equal(await rows(misc.id).count(), 0);
 });
 
-test("the inbox on a phone groups only tasks outside the user's own folders", async t => {
+test("on a phone, topic paths sit next to manual folders and only show tasks without one", async t => {
   const { page, open, call, project } = await astwerk(t, { phone: true });
   const base = `/api/projects/${project}`;
   const { id: top } = await call("POST", base + "/items", { kind: "topic", title: "Garden", parent: null });
@@ -289,17 +323,19 @@ test("the inbox on a phone groups only tasks outside the user's own folders", as
   ] });
   await open("dashboard");
   const folder = name => page.locator(`[data-folder="${name}"] .td-main`);
-  await folder("@inbox").tap();
-  const sub = page.locator(`.td-browser [data-group="${child}"]`);
+  assert.deepEqual(await page.locator(".td-browser [data-folder] span").allTextContents(), ["Errands", "Garden"]);
+  await folder("@topic:" + top).tap();
+  const sub = folder("@topic:" + child);
   assert.equal(await sub.locator("small").textContent(), "0/1");
   assert.equal(await page.locator(`[data-task="${buy}"]`).count(), 0);
   assert.ok(await page.locator(".td-row").evaluateAll(rows => rows.every(el => el.scrollWidth <= el.clientWidth + 1)));
   await sub.tap();
-  assert.equal(await page.locator(`[data-task="${plant}"]`).count(), 0);
-  await page.locator('.td-path [data-go=""]').tap();
+  await page.locator(`[data-task="${plant}"]`).waitFor();
+  await page.locator(".td-ancestors").tap();
+  await page.getByRole("menuitem", { name: "Folders", exact: true }).tap();
   await folder("errands").tap();
   await folder("shop").tap();
-  assert.equal(await page.locator(".td-browser [data-group]").count(), 0);
+  assert.equal(await page.locator(`[data-task="${plant}"]`).count(), 0);
   assert.equal(await page.locator(".td-browser .todo-title").textContent(), "Buy tomatoes");
 });
 
@@ -420,16 +456,169 @@ test("only a custom expiry requires a time, returning to a duration still saves"
   await until(async () => (await call("GET", url)).items.some(entry => entry.title === "Check depth" && Math.abs(Date.parse(entry.expires) - Date.now() - 3_600_000) < 60_000));
 });
 
-test("Organize inbox stays reachable on the narrow board even when the inbox is empty", async t => {
+test("Organize tasks stays reachable on the narrow board even without tasks", async t => {
   const { page, open } = await astwerk(t, { phone: true, language: "de" });
   await open();
   await page.locator("#top [data-act=areas]").tap();
   await page.locator("#menu [data-act=td-organize]").tap();
   const dialog = page.locator("#dialog");
-  await dialog.getByText("Dein Eingang enthält keine offenen Aufgaben.").waitFor();
+  await dialog.getByText("Es gibt keine offenen Aufgaben zum Einsortieren.").waitFor();
   await dialog.locator("[data-organize=automatic]").tap();
   await dialog.getByText("Deine KI", { exact: true }).waitFor();
   assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth));
   await dialog.locator("[data-organize=setup]").tap();
   await page.locator("[data-section=assistant]").waitFor({ state: "attached" });
+});
+test("files without descriptions stay visible until a meaningful caption is saved", async t => {
+  const app = await astwerk(t), { base, project, page, items, call } = app;
+  const response = await fetch(`${base}/api/projects/${project}/files?name=south-wall.png`, { method: "POST", headers: { "Content-Type": "image/png" }, body: png(320, 80) });
+  const [{ id, file }] = await response.json();
+  const doc = await call("POST", `/api/projects/${project}/items`, { title: "Painting", kind: "document", body: "# Painting\n\nWait until the frost is over before painting." });
+  await enter(app, "documents");
+  const room = page.locator('.reading [data-section="documents"] .library, [data-section="documents"].reading .library').first();
+  const pending = room.getByText("Description needed", { exact: true }).first();
+  await pending.waitFor();
+  await room.locator(`[data-file="${doc.id}"]`).click();
+  assert.match(await room.locator(".lib-inspector").innerText(), /Wait until the frost/);
+  await room.locator(`[data-file="${id}"]`).click();
+  assert.match(await room.locator(".lib-inspector").innerText(), /What does this image show/);
+  await room.locator("[data-act=describe-entry]").click();
+  const field = page.locator("#entry-description");
+  await field.fill("south-wall.png");
+  await page.locator("#dialog .actions .primary").click();
+  await page.locator("#dialog [role=alert]").waitFor();
+  const caption = "Green swatch for the south wall paint selection.";
+  await field.fill(caption);
+  await page.locator("#dialog .actions .primary").click();
+  await field.waitFor({ state: "hidden" });
+  await pending.waitFor({ state: "detached" });
+  const saved = (await items()).find(item => item.id === id);
+  assert.equal(saved.file, file);
+  assert.equal(saved.metadata[0].value, caption);
+  assert.equal(saved.body, "");
+});
+for (const phone of [false, true]) test(`temporary workspaces hold drafts and uploads at a single branch${phone ? " on a phone" : ""}`, async t => {
+  const app = await astwerk(t, { phone, language: phone ? "de" : "en" }), { call, page, project, items } = app, url = `/api/projects/${project}/temporary`;
+  const [a, b] = await items(), state = () => call("GET", url);
+  await call("POST", url, { body: "Old unsorted idea" });
+  await enter(app, "temp");
+  const room = page.locator(".reading .board-temp"), current = room.locator("#tp-current"), go = page.locator("#dialog[open] [value=go]");
+  const create = async (name, id) => {
+    await room.locator("[data-act=temp-space-new]").click();
+    await page.fill("#tp-name", name);
+    await page.selectOption("#tp-topic", String(id));
+    await go.click();
+    await room.locator(".temp-branch", { hasText: id === a.id ? a.title : b.title }).waitFor();
+    assert.equal(await room.locator(".temp-card").count(), 0);
+    return current.inputValue();
+  };
+  const x = await create("Draft <one>", a.id);
+  await room.locator("header .temp-add").click();
+  assert.equal(await page.inputValue("#tp-workspace"), x);
+  await page.fill("#tp-body", "Wind speeds on the south roof");
+  await page.setInputFiles("#tp-files", { name: "roof.png", mimeType: "image/png", buffer: png(240, 160) });
+  await go.click();
+  await room.locator(".temp-card").nth(1).waitFor();
+  assert.equal((await state()).items.filter(row => row.workspace === x).length, 2);
+  const y = await create("Next", b.id);
+  assert.notEqual(x, y);
+  assert.equal(await room.locator(".temp-spaces").evaluate(el => el.scrollWidth <= el.clientWidth + 1), true);
+  await current.selectOption(x);
+  const note = room.locator(".temp-card", { hasText: "Wind speeds" });
+  await note.locator(".temp-open").click();
+  await page.selectOption("#tp-workspace", y);
+  await go.click();
+  await room.locator(".temp-branch", { hasText: b.title }).waitFor();
+  assert.equal(await room.locator(".temp-card").count(), 1);
+  await note.locator("[data-act=temp-keep]").click();
+  assert.equal(await page.inputValue("#tk-parent"), String(b.id));
+  await page.selectOption("#tk-kind", "note");
+  assert.ok(await page.locator("#tk-description").isHidden());
+  await page.selectOption("#tk-kind", "document");
+  await page.fill("#tk-description", "Wind conditions for planning the rooftop garden.");
+  await go.click();
+  await room.locator("[data-act=temp-space-delete]").waitFor();
+  const kept = (await items()).find(row => row.title.startsWith("Wind speeds"));
+  assert.equal(kept.parent, b.id);
+  assert.equal(kept.metadata[0].value, "Wind conditions for planning the rooftop garden.");
+  await room.locator("[data-act=temp-space-delete]").click();
+  await go.click();
+  await room.getByText("Old unsorted idea", { exact: true }).waitFor();
+  const after = await state();
+  assert.deepEqual(after.workspaces.map(s => s.id), [x]);
+  assert.equal(after.items.find(row => row.file).workspace, x);
+});
+test("the overview goes from an imported long document to just the outstanding descriptions", async t => {
+  const { page, open, call } = await astwerk(t);
+  const items = [
+    { id: 1, title: "Greenhouse", kind: "document", parent: null, body: "The north wall needs new glass before the winter.\n".repeat(12) },
+    { id: 2, title: "Shed", kind: "document", parent: null, body: "The door sticks when it rains." },
+  ];
+  const { id } = await call("POST", "/api/import", { format: "astwerk", version: 1, project: { name: "Wood" }, items, links: [] });
+  const doc = await call("POST", `/api/projects/${id}/items`, { title: "Windows", kind: "document", metadata: [
+    { name: "Summary", value: "Q4 2026" }, { name: "Zusammenfassung", value: "Double glazing reduces heating costs in the greenhouse." },
+  ] });
+  await open("control/overview", id);
+  const list = page.locator("[aria-labelledby=cc-descriptions]");
+  assert.match(await list.innerText(), /Greenhouse/);
+  assert.doesNotMatch(await list.innerText(), /Shed|Windows/);
+  await list.locator("[data-act=cc-descriptions]").click();
+  const files = page.locator(".reading .library");
+  await files.locator("nav [data-folder-id=missing]").waitFor();
+  const row = files.locator("[data-file]");
+  assert.equal(await row.count(), 1);
+  await row.click();
+  const inspector = files.locator(".lib-inspector");
+  assert.match(await inspector.innerText(), /From the document.*north wall/);
+  await files.locator("nav [data-folder-id=all]").click();
+  await files.locator(`[data-file="${doc.id}"]`).click();
+  assert.match(await inspector.locator(".ed-summary").innerText(), /Double glazing/);
+  await inspector.locator("[data-act=describe-entry]").click();
+  assert.match(await page.inputValue("#entry-description"), /^Double glazing/);
+});
+test("a topic offers its own workspaces even before Temporary is visible", async t => {
+  const { page, open, items, project, call } = await astwerk(t);
+  const [{ id: topic }, other] = await items(), url = `/api/projects/${project}/temporary`;
+  const choose = async () => {
+    await page.locator(".nucleus .paper-head").hover();
+    await page.locator(`.nucleus [data-act="topic-menu"][data-id="${topic}"]`).click();
+    await page.locator("#menu [data-act=temp-space-topic]").click();
+  };
+  await open("tree/" + topic);
+  await choose();
+  assert.equal(await page.inputValue("#tp-topic"), String(topic));
+  await page.fill("#tp-name", "Drafts");
+  await page.locator("#dialog [value=go]").click();
+  await page.locator(".reading .board-temp .temp-branch").waitFor();
+  const space = page.locator(".reading #tp-current");
+  assert.match(await space.locator("option:checked").innerText(), /Drafts/);
+  const add = async (name, id) => call("POST", url + "/spaces", { op: "create_workspace", topic: id, name, expected_revision: (await call("GET", url)).revision });
+  const { workspace } = await add("Second draft", topic);
+  await add("Different branch", other.id);
+  await page.evaluate(async () => (await import("/core.js")).reload());
+  await page.locator('.room-nav [data-key="map"]').click();
+  await choose();
+  const choices = page.locator("#menu [data-act=temp-space-show]");
+  assert.deepEqual(await choices.allTextContents(), ["Drafts", "Second draft"]);
+  await choices.last().click();
+  await page.locator(".reading .board-temp .temp-branch").waitFor();
+  assert.equal(await space.inputValue(), workspace);
+});
+test("on a phone the quick look asks about the image and offers a working caption field", async t => {
+  const app = await astwerk(t, { phone: true }), { page, base, project, items } = app;
+  const response = await fetch(`${base}/api/projects/${project}/files?name=roof.png`, { method: "POST", headers: { "Content-Type": "image/png" }, body: png(240, 90) });
+  const [{ id }] = await response.json();
+  await enter(app, "documents");
+  const file = page.locator(`.reading [data-file="${id}"]`);
+  await file.tap();
+  const summary = page.locator(".quick-look .ed-summary");
+  assert.match(await summary.innerText(), /What does this image show/);
+  await summary.locator("[data-act=describe-entry]").tap();
+  const caption = "Green sample for the planned roof tiles.";
+  await page.fill("#entry-description", caption);
+  await page.locator("#dialog .actions .primary").tap();
+  await page.locator("#dialog").waitFor({ state: "hidden" });
+  assert.equal((await items()).find(item => item.id === id).metadata[0].value, caption);
+  await file.tap();
+  assert.ok((await summary.innerText()).includes(caption));
 });

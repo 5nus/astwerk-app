@@ -13,18 +13,18 @@ const entry = (condition) => (db, id) => any(db, `items WHERE project_id = ? AND
 export const FILLED = {
   todo: (db, id) => entry("kind = 'task'")(db, id) || todosOf(db, id).folders.length > 0,
   sources: entry("kind = 'source' AND file IS NULL"),
-  documents: entry("kind NOT IN ('topic','task') AND (kind = 'document' OR file IS NOT NULL)"),
-  temporary: (db, id) => any(db, "temporary_items WHERE project_id = ? AND expires_at > ?", id, now()),
+  documents: entry("kind = 'document' OR file IS NOT NULL"),
+  temporary: (db, id) => any(db, "temporary_items WHERE project_id = ? AND expires_at > ?", id, now()) || !!stateOf(db, id).temporary?.spaces.length,
   suggestions: (db, id) => any(db, "project_suggestions WHERE project_id = ? AND status IN ('open','later')", id),
   skills: (db, id) => !!stateOf(db, id).skills,
   // Editions, or anything whose history can be told.
   journal: (db, id) => any(db, "journal_editions WHERE project_id = ?", id) || any(db, "items WHERE project_id = ?", id)
     || any(db, "history_events WHERE project_id = ? AND json_extract(data, '$.outcomeNote') IS NOT NULL", id),
   review(db, id) {
-    const { pending, last, assistant, requests, delegations, policy } = stateOf(db, id);
-    return !!(pending || last || assistant || requests?.length || delegations?.length || (policy && policy.trigger !== "off")) || any(db, "project_suggestions WHERE project_id = ?", id);
+    const { pending, last, assistant, outline, requests, delegations, policy } = stateOf(db, id);
+    return !!(pending || last || assistant || outline || requests?.length || delegations?.length || (policy && policy.trigger !== "off")) || any(db, "project_suggestions WHERE project_id = ?", id);
   },
-  work: (db, id) => entry("kind IN ('task','question') OR review = 1")(db, id) || any(db, "links WHERE project_id = ? AND relation = 'blocks'", id),
+  work: (db, id) => entry("kind = 'task' OR review = 1")(db, id) || any(db, "links WHERE project_id = ? AND relation = 'blocks'", id),
 };
 
 export function areaBoard(db, id) {
@@ -64,12 +64,12 @@ export function projectAreas(c, id) {
     revision: rev, writable, rule: "Leere Bereiche nur auf Nutzerauftrag einblenden. Bereiche mit Inhalt sind immer sichtbar; Ausblenden löscht nichts.",
     whiteboard: {
       map: { type: "canvas", purpose: "Wissensbaum", inUse: entry("kind <> 'task'")(db, id), visible: true, ...(writable && { operation: "add_items" }) },
-      todo: area("todo", "tasks", "Aufgaben", "add_items kind=task parent=null"),
+      todo: area("todo", "tasks", "Aufgaben", "add_items kind=task parent=Themen-ID"),
       sources: area("sources", "collection", "Quellen mit Adresse", "add_items kind=source"),
       documents: area("documents", "collection", "Dokumente und Dateien", "save_files"),
       scratchpad: { type: "dialog", purpose: "Kritzelblock, ohne eigene Fläche auf der Leinwand", visible: true, inUse: any(db, "projects WHERE id = ? AND scratchpad <> ''", id), ...(writable && { operation: "apply_project_changes op=scratchpad" }) },
       suggestions: area("suggestions", "review", "Vorschläge aus einem Abgleich", pending && !pending.auto && "submit_project_review"),
-      skills: area("skills", "instructions", "Arbeitsanweisungen", "set_skill_area"),
+      skills: area("skills", "instructions", "Arbeitsanweisungen"),
       temporary: { available: true, ...area("temporary", "temporary", "Temporäre Inhalte", "temporary_workspace") },
     },
     modules: {
@@ -77,6 +77,6 @@ export function projectAreas(c, id) {
       review: area("review", "control", "Projektassistent und Abgleich"),
       work: area("work", "control", "Offene Arbeit, Blockaden und Durchsicht"),
     },
-    control: { review: "Im Kontrollzentrum anfordern, dann get_project_review", vision: "project_context view=vision", activity: history("project_context view=activity"), summary: "project_context view=summary", journal: history("get_project_journal_context") },
+    control: { rules: "work_rules, Vorschläge über update_work_rules", review: "Im Kontrollzentrum anfordern, dann get_project_review", vision: "project_context view=vision", activity: history("project_context view=activity"), summary: "project_context view=summary", journal: history("get_project_journal_context") },
   };
 }

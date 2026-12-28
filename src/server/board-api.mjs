@@ -13,6 +13,7 @@ import { toBibtex } from "./bibtex.mjs";
 import { once } from "./board-receipts.mjs";
 import { board, briefing } from "./board.mjs";
 import { attach, capture, projectFromAnswer, saveClip } from "./capture.mjs";
+import { reviewChanges } from "./change-preview.mjs";
 import { applyChanges, deletedEntries } from "./changes.mjs";
 import { splitAnswer } from "./classify.mjs";
 import { change as changeGrant } from "./connections.mjs";
@@ -20,12 +21,14 @@ import { development, diaryStatus, editDiary, listEditions, openDay, readEdition
 import { UserError, checkItem, conflict, missing, operational } from "./errors.mjs";
 import { listEvents } from "./events.mjs";
 import { exportProject, importProject } from "./exchange.mjs";
+import { settleFolder } from "./former-kinds.mjs";
 import { exportHistory, itemHistory, listChanges, listVersions, snapshot } from "./history.mjs";
 import { listInbox } from "./inbox.mjs";
 import { PERSON, accept, addItem, deleteItem, item, link, restoreItems, unlink, updateItem } from "./items.mjs";
 import { readLayout, saveLayout } from "./layout.mjs";
 import { exportLearning, forgetLearning, gradeCard, importLearning, markRead, readLearning } from "./learning.mjs";
 import { checkHistoryExport } from "./limits.mjs";
+import { acceptOutline, discardOutline, outlineProposal, previewOutline } from "./outline-proposals.mjs";
 import * as projects from "./projects.mjs";
 import { receiptFor } from "./receipts.mjs";
 import { armReview, manageReview, reviewBoard } from "./reviews.mjs";
@@ -33,9 +36,12 @@ import { array, branch, choice, flag, id as idOf, label, number as count, proble
 import { Answer, download } from "./routes.mjs";
 import { find } from "./search.mjs";
 import { skillCatalog, skillsOn } from "./skills.mjs";
-import { confirmedTemplate, deleteTemplate, fromDocumentTemplate, getTemplate, listTemplates, renameTemplate, saveDocumentTemplate, saveProjectTemplate } from "./templates.mjs";
+import { deleteTemplate, getTemplate, listTemplates } from "./templates.mjs";
+import { changeSpace } from "./temporary-spaces.mjs";
 import { addTemporary, deleteTemporary, keepTemporary, listTemporary, sweepTemporary, temporaryEntry, temporaryRevision, updateTemporary } from "./temporary.mjs";
 import { readTextFile, saveTextFile } from "./text-files.mjs";
+import { openAssignments } from "./task-work.mjs";
+import { readRules, updateRules } from "./work-rules.mjs";
 import { recordEvents } from "./timeline.mjs";
 import { decimal, identifier, isObject, text as checkedText } from "./values.mjs";
 
@@ -80,7 +86,7 @@ function editItem(db, id, patch) {
     const before = item(db, id), { rev } = project(db, before.project), previous = isObject(patch.previous) ? patch.previous : {}, has = (key) => Object.hasOwn(patch, key);
     checkDraft(db, before, patch);
     const compared = ["title", "body", "parent", "status", "url"].filter(has).every((key) => Object.hasOwn(previous, key));
-    if (patch.expected_revision !== undefined || !compared || ["kind", "bibliography", "certainty", "successor", "metadata"].some(has)) checkItem(before, patch.expected_revision);
+    if (patch.expected_revision !== undefined || !compared || ["kind", "bibliography", "metadata", "description"].some(has)) checkItem(before, patch.expected_revision);
     const next = updateItem(db, id, patch, { ownerCompletion: patch.status === "done" });
     // Only an edit of texts on the state the browser shows leaves its other entries as they are.
     const simple = Object.keys(patch).every((key) => ["title", "body", "url", "previous", "expected_revision", "known_project_revision", "created", "generation", "project"].includes(key));
@@ -130,8 +136,19 @@ function reviewRequest(db, request) {
 function shownReview(db, id) {
   const review = reviewBoard(db, id);
   if (review.skills) review.skillNames = skillsOn() ? skillCatalog().skills.map(({ name }) => name) : [];
-  return review.skills || review.pending || review.last || review.assistant || review.policy.trigger !== "off" || [review.requests, review.delegations, review.companions].some((list) => list.length) ? { review } : {};
+  review.outline = outlineProposal(db, id);
+  return review.skills || review.pending || review.last || review.assistant || review.outline || review.policy.trigger !== "off" || [review.requests, review.delegations, review.companions].some((list) => list.length) ? { review } : {};
 }
+
+/** What the person does with a proposal for the outline: look at the chosen points, take them over, or put it away. */
+const OUTLINE = variants("action", branch("action", "preview", { findings: array(count(0, 19), 20, 1) }), branch("action", "accept", { findings: array(count(0, 19), 20, 1), expected_revision: revision, preview_key: label(64) }, ["findings", "expected_revision"]), branch("action", "discard", { expected_revision: revision }));
+function outlineRequest(db, id, request) {
+  const problems = problemsOf(OUTLINE, request), { action, ...rest } = request;
+  if (problems) throw new UserError(`Ungültige Eingabe: ${problems}`);
+  if (action === "preview") return previewOutline(db, id, rest.findings);
+  return action === "accept" ? recorded(db, "apply_project_changes", (c) => acceptOutline(c, { ...rest, project: id })) : recorded(db, "manage_review", (c) => discardOutline(c, { ...rest, project: id }));
+}
+
 /** Retry a file import against its original destination and exact file bytes. */
 export function createAttachment(db, project, file, request_id) {
   if (request_id === undefined) return attach(db, project, file);
@@ -166,7 +183,8 @@ function createItem(db, id, body, confirm = false) {
     }
     if (confirm) throw missing("Keine Bestätigung gefunden.");
     if (body.expected_revision !== undefined) projects.checkRevision(db, id, revisionOf(body));
-    const { request_id: _, templateId, ...fields } = body, entry = addItem(db, id, { ...(templateId == null ? fields : fromDocumentTemplate(db, fields, templateId)), file: null, fileName: null, mime: null });
+    if (body.templateId != null) throw new UserError("Vorlagen werden nicht mehr unterstützt.");
+    const { request_id: _, ...fields } = body, entry = addItem(db, id, { ...fields, file: null, fileName: null, mime: null });
     receipt?.save({ id: entry.id, placedUnder: entry.placedUnder });
     return entry;
   };
@@ -191,8 +209,8 @@ const context = {
   summary: (db, id, query) => { filters(query, {}); return summary(db, id); },
 };
 const diary = {
-  status: diaryStatus, index: listEditions, context: (db, id) => openDay(db, id),
-  development: (db, id, query) => development(db, id, filters(query, { numbers: ["within", "before"], texts: ["since", "until", "category"] })),
+  status: diaryStatus, index: listEditions, context: (db, id) => openDay(db, id, undefined, true),
+  development: (db, id, query) => development(db, id, filters(query, { numbers: ["within", "before", "event", "offset"], texts: ["since", "until", "category"] }), true),
   entry(db, id, query) {
     const found = readEdition(db, id, query.get("day"), query.get("entry"), query.get("revision"));
     if (!found) throw missing("Fassung nicht gefunden.");
@@ -226,7 +244,7 @@ export function boardRoutes(on, db, { connections, updates, support, assistant }
   const change = (id, body, operations) => applyChanges(db, id, { ...body, expected_revision: revisionOf(body), operations }, { actor: PERSON, review: false });
   const move = (id, body, entries) => change(id, { expected_revision: body.expected_revision }, [{ op: "move", entries }]);
   const onSeen = (id, { expected_revision: seen }, fn, options) => onRevision(db, id, seen, fn, options);
-  const temporary = ({ title, body, url, expiresAt, expiresInMinutes }) => ({ title, body, url, expiresAt, expiresInMinutes });
+  const temporary = ({ title, body, url, expiresAt, expiresInMinutes, workspace }) => ({ title, body, url, expiresAt, expiresInMinutes, workspace });
   const file = ({ data, suffix }) => new Answer(JSON.stringify(data, null, 1), "application/json; charset=utf-8", { headers: download(`${data.project.name.replace(/[^\p{L}\p{N}\-_ ]/gu, "").trim() || "projekt"}.${suffix}.json`) });
 
   // ── Workspace and templates ───────────────────────────────
@@ -234,41 +252,30 @@ export function boardRoutes(on, db, { connections, updates, support, assistant }
   on("PUT", "/workspace/layout", ({ body }) => saveLayout(db, body));
   on("GET", "/workspace/skills", ({ query }) => {
     if (!skillsOn()) return [];
-    const catalog = skillCatalog(), delivery = (skill) => (skill === catalog.review ? "review" : skill.origin === "native" ? "always" : "on-request");
-    return catalog.skills.map((skill) => ({ name: skill.name, description: skill.description, version: skill.version, origin: skill.origin, delivery: delivery(skill), ...(query.get("full") === "1" && { body: skill.files.get(skill.uri).bytes.toString("utf8") }) }));
+    return skillCatalog().skills.map(({ name, description, version, origin, delivery, files, uri, body: ruleText }) => ({ name, description, version, origin, delivery, ...(query.get("full") === "1" && { body: files.get(uri).bytes.toString("utf8"), ...(origin === "external" && { ruleText }) }) }));
   });
   on("GET", "/templates", () => listTemplates(db));
   on("GET", "/templates/:id", ({ params: [id] }) => getTemplate(db, id));
-  on("POST", "/templates", ({ body }) => db.write(() => {
-    const stored = once(db, "template", body, () => {
-      const { kind, item: id, project: source, name, contents } = body;
-      if (!["project", "document"].includes(kind) || (contents !== undefined && typeof contents !== "boolean"))
-        throw new UserError("Ungültige Eingabe: kind, contents");
-      const revision = revisionOf(body);
-      if (kind === "document") checkItem(item(db, id), revision);
-      const made = kind === "document" ? saveDocumentTemplate(db, { id, name })
-        : onRevision(db, source, revision, () => saveProjectTemplate(db, { project: source, name, contents }));
-      return { id: made.id, revision: made.revision };
-    });
-    return confirmedTemplate(db, stored.id, stored.revision);
-  }));
-  on("PATCH", "/templates/:id", ({ params: [id], body }) => renameTemplate(db, id, body.name, body.expected_revision));
   on("DELETE", "/templates/:id", ({ params: [id], query }) => deleteTemplate(db, id, expected(query)));
 
   // ── Projects ──────────────────────────────────────────────
   on("GET", "/projects", ({ query }) => query.get("generation") === "1"
     ? db.read(() => ({ projects: projects.projects(db), generation: db.generation() })) : projects.projects(db));
-  on("POST", "/projects", ({ body, lang }) => once(db, "create_project", body, () => {
-    const create = () => projects.createProject(db, body.name, { template: !!body.template, topicsFrom: body.topicsFrom, templateId: body.templateId, lang });
+  on("POST", "/projects", ({ body }) => once(db, "create_project", body, () => {
+    if (body.template || body.templateId != null) throw new UserError("Vorlagen werden nicht mehr unterstützt.");
+    const create = () => projects.createProject(db, body.name, { topicsFrom: body.topicsFrom });
     return body.topicsFrom == null ? create() : onRevision(db, body.topicsFrom, revisionOf(body), create);
   }));
-  on("POST", "/projects/from-answer", ({ body, lang }) => {
+  on("POST", "/projects/from-answer", ({ body }) => {
     const { text = "", name, origin, dry } = body;
-    return dry ? outline(checkedText(text, "Text")) : once(db, "from_answer", body, () => projectFromAnswer(db, text, { name, origin: origin || undefined, lang }));
+    return dry ? outline(checkedText(text, "Text")) : once(db, "from_answer", body, () => projectFromAnswer(db, text, { name, origin: origin || undefined }));
   });
   on("POST", "/import", ({ body }) => once(db, "import_project", body, () => importProject(db, body)));
   on("POST", "/clips", ({ body }) => db.write(() => item(db, once(db, "clip", body, () => saveClip(db, body).id))));
-  on("GET", "/projects/:id", ({ params: [id], query }) => db.read(() => ({ ...readBoard(id, number(query, "items_at")), generation: db.generation(), ...shownReview(db, id), areas: areaBoard(db, id) })));
+  on("GET", "/projects/:id", ({ params: [id], query }) => {
+    settleFolder(db);
+    return db.read(() => ({ ...readBoard(id, number(query, "items_at")), generation: db.generation(), ...shownReview(db, id), areas: areaBoard(db, id) }));
+  });
   on("PATCH", "/projects/:id", ({ params: [id], body }) => onSeen(id, body, () => projects.updateProject(db, id, body)));
   on("DELETE", "/projects/:id", ({ params: [id], query }) => onRevision(db, id, expected(query), () => projects.purgeProject(db, id), { trashed: true }));
   on("POST", "/projects/:id/trash", ({ params: [id], body }) => onSeen(id, body, () => ({ ...projects.trashProject(db, id), rev: project(db, id, { trashed: true }).rev })));
@@ -290,12 +297,16 @@ export function boardRoutes(on, db, { connections, updates, support, assistant }
     return { accepted: accept(db, id, body.ids) };
   }));
   on("POST", "/projects/:id/review-request", ({ params: [id], body }) => reviewRequest(db, { ...body, project: id }));
+  on("POST", "/projects/:id/outline-proposal", ({ params: [id], body }) => outlineRequest(db, id, body));
   on("POST", "/projects/:id/review-open", ({ params: [id] }) => db.write(() => { armReview(db, project(db, id).id); return { ok: true }; }));
   on("GET", "/trash", () => projects.trashedProjects(db));
   on("GET", "/trash/items", () => trashedItems(db));
 
   // ── What happened: context, diary, history ────────────────
   on("GET", "/projects/:id/context/(activity|summary|vision)", ({ params: [id, view], query }) => db.read(() => context[view](db, project(db, id).id, query)));
+  on("GET", "/projects/:id/context/rules", ({ params: [id] }) => db.read(() => readRules({ db, person: true, project: value => project(db, value).id }, { project: id })));
+  on("PUT", "/projects/:id/context/rules", ({ params: [id], body }) => recorded(db, "update_work_rules", (c) =>
+    updateRules(c, { project: id, expected_revision: revisionOf(body), body: body.body, decision: body.decision })));
   on("PUT", "/projects/:id/context/vision", ({ params: [id], body }) => recorded(db, "update_vision", (c) => updateVision(db, c.project(id), body, PERSON)));
   on("GET", "/projects/:id/diary/(status|index|entry|context|development)", ({ params: [id, view], query }) => db.read(() => diary[view](db, project(db, id).id, query)));
   on("PUT", "/projects/:id/diary/edit", ({ params: [id], body }) => recorded(db, "edit_journal", (c) => editDiary(c, { ...body, project: id })));
@@ -307,6 +318,8 @@ export function boardRoutes(on, db, { connections, updates, support, assistant }
     types: query.getAll("type"), agent: query.get("agent"), reads: query.get("reads") === "1", before: query.get("before"), limit: query.get("limit") })));
   const range = (query) => ({ since: query.get("since"), until: query.get("until"), limit: query.get("limit"), offset: query.get("offset") });
   on("GET", "/projects/:id/history", ({ params: [id], query }) => db.read(() => listVersions(db, project(db, id).id, { ...range(query), order: query.get("order") })));
+  on("GET", "/projects/:id/work", ({ params: [id] }) => db.read(() => openAssignments(db, project(db, id).id)));
+  on("GET", "/projects/:id/history/review", ({ params: [id], query }) => db.read(() => reviewChanges(db, project(db, id).id, query.getAll("item"))));
   on("GET", "/projects/:id/history/changes", ({ params: [id], query }) => db.read(() => listChanges(db, project(db, id).id, { ...range(query),
     ops: query.getAll("op"), kinds: query.getAll("kind"), actor: query.get("actor"), item: query.get("item") ?? undefined })));
   on("GET", "/projects/:id/history/items/:id", ({ params: [id, entry], query }) => db.read(() => itemHistory(db, project(db, id).id, entry, { limit: 8, offset: query.get("offset") ?? 0, maxText: 20_000 })));
@@ -378,10 +391,6 @@ export function boardRoutes(on, db, { connections, updates, support, assistant }
     return once(db, "todos", { ...body, project: id }, () =>
       change(id, { expected_revision: body.expected_revision }, listOf(body.operations, valid, 500, "Ungültige To-do-Änderung")));
   });
-  on("PUT", "/projects/:id/evidence", ({ params: [id], body }) => {
-    if (!Array.isArray(body.sources)) throw new UserError("Liste der Belege fehlt.");
-    return change(id, { expected_revision: body.expected_revision }, listOf(body.sources, integer, 500, "Ungültige Auswahl").map((from) => ({ op: "relate", from, to: body.to, relation: "supports" })));
-  });
   on("POST", "/projects/:id/merge", ({ params: [id], body: { source, target, expected_revision, status, title, preview, references } }) => {
     if (![source, target, expected_revision].every(integer)) throw new UserError("source, target und expected_revision fehlen");
     const operations = [...(status === undefined ? [] : [source, target].map((entry) => ({ op: "edit", id: entry, fields: { status } }))),
@@ -410,11 +419,16 @@ export function boardRoutes(on, db, { connections, updates, support, assistant }
   });
 
   // ── Temporary entries and learning ────────────────────────
-  on("GET", "/projects/:id/temporary", ({ params: [id] }) => { sweepTemporary(db); return listTemporary(db, id); });
+  on("GET", "/projects/:id/temporary", ({ params: [id], query }) => {
+    sweepTemporary(db);
+    const workspace = query.get("workspace");
+    return db.read(() => listTemporary(db, id, workspace === null ? undefined : workspace || null));
+  });
+  on("POST", "/projects/:id/temporary/spaces", ({ params: [id], body }) => changeSpace(db, id, body));
   on("POST", "/projects/:id/temporary", ({ params: [id], body }) => createTemporary(db, id, temporary(body), body.request_id));
   on("PATCH", "/projects/:id/temporary/:id", ({ params: [id, entry], body }) => updateTemporary(db, id, entry, temporary(body), body.revision));
   on("DELETE", "/projects/:id/temporary/:id", ({ params: [id, entry], query }) => deleteTemporary(db, id, entry, expected(query, "revision")));
-  on("POST", "/projects/:id/temporary/:id/keep", ({ params: [id, entry], body: { parent, kind, title, revision } }) => keepTemporary(db, id, entry, { parent, kind, title }, revision));
+  on("POST", "/projects/:id/temporary/:id/keep", ({ params: [id, entry], body: { parent, kind, title, revision, description } }) => keepTemporary(db, id, entry, { parent, kind, title, description }, revision));
   on("GET", "/projects/:id/learning", ({ params: [id] }) => readLearning(db, id, { revision: true }));
   on("GET", "/projects/:id/learning/export", ({ params: [id] }) => exportLearning(db, id));
   on("PUT", "/projects/:id/learning/import", ({ params: [id], body, query }) =>

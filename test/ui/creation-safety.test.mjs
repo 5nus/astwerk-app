@@ -55,19 +55,31 @@ test("U03/UI-4: after a reload the same temporary save uses its earlier receipt 
 for (const temporary of [false, true]) test("U03: a repeated " + (temporary ? "temporary" : "regular") + " file after reload is stored once", async t => {
   const { page, open, project, call, items } = await astwerk(t);
   const url = `/api/projects/${project}` + (temporary ? "/temporary" : "");
-  const send = () => page.evaluate(async temporary => {
+  // Playwright's route.fetch can lose a File body in WebKit. Drop the
+  // response in the page instead, after the real upload has committed.
+  const send = drop => page.evaluate(async ({ temporary, url, drop }) => {
     const file = new File(["private attachment"], "test.txt", { type: "text/plain" });
-    if (temporary) await (await import("/rooms/temporary.js")).temporaryFiles([file]);
-    else await (await import("/shell/add.js")).upload([file], null);
-  }, temporary);
+    const send = window.fetch, replies = [];
+    window.fetch = async (...args) => {
+      const response = await send(...args);
+      if (args[1]?.method === "POST" && String(args[0]).startsWith(url + "/files?")) {
+        replies.push(response.status);
+        if (drop) throw new TypeError("Connection lost after upload");
+      }
+      return response;
+    };
+    try {
+      if (temporary) await (await import("/rooms/temporary.js")).temporaryFiles([file]);
+      else await (await import("/shell/add.js")).upload([file], null);
+      return replies;
+    } finally { window.fetch = send; }
+  }, { temporary, url, drop });
   await open();
-  const resume = await interrupt(page, url + "/files?*");
-  await send();
-  await resume();
+  assert.deepEqual(await send(true), [200]);
   assert.ok(!(await page.evaluate(() => JSON.stringify(sessionStorage))).includes("private attachment"));
   await page.reload();
   await page.locator("#view > *:not(.waiting)").first().waitFor();
-  await send();
+  assert.deepEqual(await send(false), [200]);
   const current = temporary ? (await call("GET", url)).items : await items();
   assert.equal(current.filter(x => x.fileName === "test.txt" || x.body === "private attachment").length, 1);
 });
@@ -207,46 +219,10 @@ test("R02: a connected client cannot pass for the owner in authors, temporary en
   for (const [origin, ...labels] of shown) assert.deepEqual(labels, [origin, origin, origin]);
 });
 
-async function saveTemplate(page, kind, id) {
-  await page.evaluate(async ([kind, id]) => {
-    await import("/contents/templates.js");
-    void (await import("/core.js")).ACTIONS["template-save-" + kind]({ dataset: { id } });
-  }, [kind, id]);
-  await page.locator("#tpl-name").waitFor();
-  if (kind === "project") await page.locator("#tpl-contents").check();
-}
-
 const confirmSave = async page => {
   await page.locator('#dialog [value="go"]').click();
   await page.waitForFunction(() => !document.querySelector("#dialog").open || document.querySelector("#dialog .error-box"));
 };
-
-for (const kind of ["project", "document"]) test("P01/U05: a template never keeps unseen " + kind + " content", async t => {
-  const { page, open, call, project } = await astwerk(t);
-  const entry = await call("POST", "/api/projects/" + project + "/items", { title: "Test", kind: "document", body: "old" });
-  await open();
-  await saveTemplate(page, kind, entry.id);
-  await call("PATCH", "/api/items/" + entry.id, { body: "not yet reviewed", expected_revision: entry.item_revision });
-  await confirmSave(page);
-  assert.deepEqual(await call("GET", "/api/templates"), []);
-  assert.ok(await page.locator("#dialog .error-box").isVisible());
-});
-
-test("U03/F01: a lost template response confirms the original and a proposed name keeps whole characters", async t => {
-  const { page, open, call, project } = await astwerk(t);
-  const title = "x".repeat(99) + "🔎y";
-  const entry = await call("POST", "/api/projects/" + project + "/items", { title, kind: "document", body: "all" });
-  await open();
-  await saveTemplate(page, "document", entry.id);
-  assert.equal(await page.locator("#tpl-name").inputValue(), title.slice(0, 99));
-  const resume = await interrupt(page, "/api/templates");
-  await confirmSave(page);
-  await resume();
-  const [created] = await call("GET", "/api/templates");
-  await confirmSave(page);
-  assert.ok(!await page.locator("#dialog").isVisible());
-  assert.deepEqual(await call("GET", "/api/templates"), [created]);
-});
 
 test("U03: after a lost reply creating a topic in the library leaves one topic", async t => {
   const { page, open, call, project, items } = await astwerk(t);

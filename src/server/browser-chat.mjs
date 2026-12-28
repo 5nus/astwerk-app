@@ -1,6 +1,7 @@
 // Optional outbound link. Only this process holds the device credential.
 // A remote request goes straight to the MCP SDK with this link's rights.
 // It never goes to the local HTTP server or to any URL from the caller.
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -58,18 +59,21 @@ function handler(db, link, restoring) {
     const choice = current();
     return { ...choice, connection: WEB + "-" + link.identity, writes: choice.writes && link.write, creates: choice.creates && link.write };
   };
-  const make = mcpFactory(db, { sessions: false, grant, signs: "ChatGPT", localFiles: false, roots: [], purge: false, trash: false,
+  // Associate confirmations with this request only, even if an SDK handler
+  // outlives a cancelled request. They never enter the relay envelope.
+  const deliveries = new AsyncLocalStorage();
+  const make = mcpFactory(db, { grant, afterDelivery: confirm => deliveries.getStore()?.push(confirm), signs: "ChatGPT", localFiles: false, roots: [], purge: false, trash: false,
     onUse: () => { if (!link.signal.aborted) trace(db, WEB, "call"); } });
   const handle = createMcpHandler(make, { maxSubscriptions: 0 });
   link.signal.addEventListener("abort", handle.close, { once: true });
-  return async ({ id, body, headers, write }) => {
+  return async ({ id, body, headers, write }, receipts) => {
     if (!token(id) || !body || body.method === "subscriptions/listen") throw new Error("Ungültige Anfrage");
     link.write = write === true && link.scope;
     grant();
     const protocol = Object.fromEntries(Object.entries(headers ?? {}).filter(([key]) => /^mcp-(protocol-version|name|method|param-[\w-]+)$/.test(key)));
-    const answer = await handle.fetch(new Request("https://astwerk.invalid/mcp", {
+    const answer = await deliveries.run(receipts, () => handle.fetch(new Request("https://astwerk.invalid/mcp", {
       method: "POST", signal: link.signal, headers: { ...protocol, "content-type": "application/json", accept: "application/json, text/event-stream" }, body: JSON.stringify(body),
-    }));
+    })));
     const text = await answer.text();
     if (Buffer.byteLength(text) > 37 * 1024 * 1024) return { id, status: 413, text: '{"error":"too_large"}' };
     return { id, text, status: answer.status, stream: answer.headers.get("content-type")?.startsWith("text/event-stream") };
@@ -162,9 +166,9 @@ export function browserChat(db, closing, restoring) {
         if (active && event.request) {
           const deadline = performance.now() + 29_000, grant = grantOf(db, WEB);
           const permissions = () => JSON.stringify([grant(), db.generation()]);
-          const before = permissions();
+          const before = permissions(), receipts = [];
           let answer;
-          try { answer = await execute(event.request); }
+          try { answer = await execute(event.request, receipts); }
           catch { answer = { id: event.request.id, status: 500, text: '{"error":"request_failed"}' }; }
           if (signal.aborted) break;
           // A successful write may itself have created or archived a project.
@@ -172,6 +176,7 @@ export function browserChat(db, closing, restoring) {
           const after = projects();
           const sent = await sendReply(origin, answer, secret, signal, deadline,
             () => current(own) && !restoring() && before === permissions() && after === projects());
+          if (sent.ok && answer.status === 200) for (const confirm of receipts) confirm();
           if (sent.status === 401 && !signal.aborted) return forget("revoked");
           if (!sent.ok && sent.status !== 404) throw new Error();
         }

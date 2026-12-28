@@ -5,17 +5,11 @@ import { release } from "./blobs.mjs";
 import { now } from "./database.mjs";
 import { UserError, conflict, missing } from "./errors.mjs";
 import { PERSON, addItem } from "./items.mjs";
-import { applyProjectTemplate } from "./templates.mjs";
 import { identifier, name as checkName, oneOf, text } from "./values.mjs";
 import { branches } from "../shared/tree.mjs";
 import { byPosition } from "../shared/vocabulary.mjs";
 
 const PAD_LENGTH = 100_000;
-// A new project with a structure is content, so it is written in the language of whoever asked.
-const STARTER = {
-  de: ["Ziele & Anforderungen", "Recherche & Quellen", "Entscheidungen", "Umsetzung", "Offene Fragen"],
-  en: ["Goals & requirements", "Research & sources", "Decisions", "Implementation", "Open questions"],
-};
 const count = (what) => `(SELECT count(*) FROM items i WHERE i.project_id = p.id AND i.deleted IS NULL${what && ` AND ${what}`})`;
 
 export const projects = (db, { remoteKeys = false } = {}) => db.all(`SELECT p.id, p.name, p.updated_at AS updated, p.rev, p.ai_access AS aiAccess, p.archived_at AS archived,
@@ -49,7 +43,7 @@ export function onRevision(db, id, expected, fn, options) {
 }
 
 /** `grant` names the remote connection that created it and may see it from then on. */
-export function createProject(db, name, { template = false, topicsFrom = null, templateId = null, review = false, lang = "de", actor = PERSON, grant = null } = {}) {
+export function createProject(db, name, { topicsFrom = null, actor = PERSON, grant = null } = {}) {
   name = checkName(name);
   return db.write(() => {
     const at = now();
@@ -59,9 +53,7 @@ export function createProject(db, name, { template = false, topicsFrom = null, t
     db.run("INSERT INTO project_reviews VALUES (?,?)", id, '{"areas":{"demand":true}}');
     db.touch(id, actor, `Projekt „${name}“ angelegt`);
     if (grant) db.run("INSERT INTO project_grants VALUES (?,?,?)", id, text(grant, "Verbindung", 300), at);
-    if (template) for (const title of STARTER[lang]) addItem(db, id, { title, kind: "topic", parent: null }, { actor, log: false });
     if (topicsFrom !== null) copyTopics(db, topicsFrom, id, actor);
-    if (templateId !== null) applyProjectTemplate(db, id, templateId, { actor, review });
     return project(db, id);
   });
 }

@@ -1,6 +1,7 @@
 // Reading the versions of a project. Nothing here writes.
 import { now } from "./database.mjs";
 import { UserError, missing } from "./errors.mjs";
+import { asRecorded, kindOf } from "./former-kinds.mjs";
 import { compareVersions, sha, versionHash } from "./timeline.mjs";
 
 export const OPS = ["created", "updated", "moved", "deleted", "restored", "linked", "unlinked", "project-created", "project-renamed", "project-trashed", "project-restored", "vision"];
@@ -89,7 +90,7 @@ export function listChanges(db, project, { since, until, fromVersion, toVersion,
   where.add("version <= ?", toVersion);
   where.add("item_id = ?", item === undefined ? item : Number(item));
   where.add("op IN (SELECT value FROM json_each(?))", listed(ops));
-  where.add("kind IN (SELECT value FROM json_each(?))", listed(kinds));
+  where.add("kind IN (SELECT value FROM json_each(?))", listed(kinds && asRecorded(kinds)));
   where.add("instr(lower(actors), lower(?)) > 0", actor || null);
   const { total } = db.get(`SELECT count(*) AS total FROM history_changes WHERE ${where.sql}`, ...where.values), { limit, skip } = pageOf(page, 200, 50);
   const rows = db.all(`SELECT * FROM history_changes WHERE ${where.sql} ORDER BY version, id LIMIT ? OFFSET ?`, ...where.values, limit, skip);
@@ -108,7 +109,7 @@ export function snapshot(db, project, { version, within, kinds, includeBody = tr
     for (const state of inside) for (const child of below.get(state.id) ?? []) inside.add(child);
     items = items.filter((state) => inside.has(state));
   }
-  if (kinds?.length) items = items.filter((state) => kinds.includes(state.kind));
+  if (kinds?.length) items = items.filter((state) => kinds.includes(kindOf(state)));
   const ids = new Set(items.map((state) => state.id)), total = items.length;
   const { limit: size, skip } = pageOf({ limit, offset }, limit === undefined ? Infinity : 1000, total);
   items = items.slice(skip, skip + size);

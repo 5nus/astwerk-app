@@ -285,6 +285,7 @@ for (const [label, extra] of [
   ["disabled", "enabled = false"],
   ["extra environment", '[mcp_servers.astwerk.env]\nUSER_SETTING = "keep"'],
   ["unrecognized arguments", 'args = ["--app", "codex", 3]'],
+  ["duplicate escaped server", '[mcp_servers."\\u0061stwerk"]\ncommand = "other"'],
   ["duplicate command", 'command = "different"'],
   ["duplicate section", '[mcp_servers.astwerk]\ncommand = "other"'],
   ["invalid UTF-8", Buffer.from([35, 255])],

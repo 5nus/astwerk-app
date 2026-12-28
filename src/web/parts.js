@@ -11,7 +11,7 @@ const PARTS = {
   viewer: () => import("./files/viewer.js"), sources: () => import("./files/sources.js"), merge: () => import("./files/merge.js"),
   control: () => import("./control/control.js"), review: () => import("./control/review.js"),
   contents: () => import("./contents/contents.js"), compose: () => import("./contents/compose.js"), learn: () => import("./contents/learn.js"),
-  present: () => import("./contents/present.js"), templates: () => import("./contents/templates.js"),
+  present: () => import("./contents/present.js"),
   settings: () => import("./settings/settings.js"),
   search: () => import("./shell/search.js"), commands: () => import("./shell/commands.js"), add: () => import("./shell/add.js"),
   areas: () => import("./shell/areas.js"), clip: () => import("./shell/clip.js"), start: () => import("./shell/start.js"), help: () => import("./shell/help.js"),
@@ -47,7 +47,7 @@ export const showInTree = later("board", "showInTree"), newTopic = later("board"
 export const openItem = later("editor", "openItem"), closeEditor = later("editor", "closeEditor"), pickTopic = later("editor", "pickTopic"), moveItem = later("editor", "moveItem"), itemMenu = later("editor", "itemMenu");
 // To-dos and the temporary area: createTask(title, body, folder), taskChoices(), temporaryFiles(files), addTemporaryDialog(text)
 export const createTask = later("todos", "createTask"), taskChoices = later("todos", "taskChoices"), temporaryFiles = later("temporary", "temporaryFiles"), addTemporaryDialog = later("temporary", "addTemporaryDialog");
-// hintSimilar(id) says whether it showed a notice; startCompose({ scope, ids, target, form }); addOwnTemplates(select, kind); ownTemplate(value)
-export const hintSimilar = later("merge", "hintSimilar"), startCompose = later("compose", "startCompose"), addOwnTemplates = later("templates", "addOwnTemplates");
+// hintSimilar(id) says whether it showed a notice; startCompose({ scope, ids, target, form })
+export const hintSimilar = later("merge", "hintSimilar"), startCompose = later("compose", "startCompose");
 // Projects: archiveProject(project), unarchiveProject(project), trashProject(project, entries), importProject(file), importFolder(file)
 export const archiveProject = later("settings", "archiveProject"), unarchiveProject = later("settings", "unarchiveProject"), trashProject = later("settings", "trashProject"), importProject = later("add", "importProject"), importFolder = later("add", "importFolder");

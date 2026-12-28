@@ -54,6 +54,8 @@ test("places in the code are given as paths inside of Astwerk, wherever it is in
     ["draw (http://127.0.0.1:4317/map/camera.js:5:6)", "map/camera.js:5:6"],
     ["draw@http://localhost:4317/map/camera.js:5:6", "map/camera.js:5:6"],
     ["file:///home/anna/geheim/other.mjs:3:4", "other.mjs:3:4"],
+    ["file:///app/test/desktop-window.test.mjs:3:4", "desktop-window.test.mjs:3:4"],
+    ["file:///4317/private/other.mjs:3:4", "other.mjs:3:4"],
   ]) assert.equal(stack(line), `TypeError (${place})`);
   assert.equal(stack("node:internal/process/task_queues:105:5"), "TypeError");
   const deep = ["a", "b", "c", "d"].map((name, row) => `    at ${name} (astwerk://app/${name}.js:${row}:1)`).join("\n");

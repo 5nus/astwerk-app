@@ -17,7 +17,7 @@ import { guard, toast } from "./ui.js";
  * section  the part of the control center
  * open     the entry in the editor; trashing, restoring: polling waits for these steps
  */
-export const S = { projects: [], archive: [], trash: [], data: null, temporary: null, view: "tree", focus: null, lastFocus: null, cursor: null, topic: null, topicHome: "tree", section: null, open: null, trashing: null, restoring: false };
+export const S = { projects: [], archive: [], trash: [], data: null, temporary: null, view: "tree", dashboardVisit: 0, focus: null, lastFocus: null, cursor: null, topic: null, topicHome: "tree", section: null, open: null, trashing: null, restoring: false };
 /** What a [data-act] button does; it gets the button. Every part of the app adds its own. */
 export const ACTIONS = {};
 let show = () => {};
@@ -170,6 +170,7 @@ export function go(view = S.view, id = null, project = S.data?.project.id ?? nul
   step++;
   const within = view === "tree" && S.view === "tree" && S.open === null;
   S.view = view;
+  if (view === "dashboard") S.dashboardVisit = step;
   S.topic = SCOPED.includes(view) ? id : null;
   if (view !== "tree") S.section = view === "control" ? id : null;
   else { S.focus = S.lastFocus = id; S.cursor = S.open ?? id; }
@@ -241,6 +242,7 @@ export async function sync(ready) {
   const focus = view === "tree" ? id : null;
   Object.assign(S, { view, focus, section, topicHome, cursor: focus ?? S.open, topic: view === "tree" ? null : id });
   if (view === "tree" || view === "topic") S.lastFocus = id;
+  if (view === "dashboard") S.dashboardVisit = mine;
   return render();
 }
 
@@ -267,7 +269,8 @@ export async function reload(busy, known) {
 
 // ── Changes ─────────────────────────────────────────────────
 
-const undoing = (project, undo_token) => ({ label: t("Undo"), run: guard(async () => { await api("POST", `/api/projects/${project}/undo`, { undo_token }); await reload(); }) });
+/** What a message offers after a change set: to take it back. */
+export const undoing = (project, undo_token) => ({ label: t("Undo"), run: guard(async () => { await api("POST", `/api/projects/${project}/undo`, { undo_token }); await reload(); }) });
 
 /** Puts an entry before or after another one of the same level. Sorting topics leaves the order of the written entries alone. */
 export const placeSibling = guard(async (id, target, after = false) => {

@@ -85,11 +85,14 @@ export function cardsIn(body) {
   return { cards, rest: cards.length && remaining.split("\n").every((text) => !text.trim() || HEADING.test(text)) ? "" : remaining };
 }
 
-/** The cards of an entry with their keys. An answered question is a card of its own. */
-export function cardsOf({ id, kind, title, status, file, body }) {
+/** A note whose title asks and whose text answers is a card of its own. */
+export const answers = ({ kind, title, file, body }) => kind === "note" && !file && /\?\s*$/.test(title) && !!body?.trim();
+/** The cards of an entry with their keys. */
+export function cardsOf(entry) {
+  const { id, kind, title, file, body } = entry;
   if (file || kind === "topic" || kind === "task") return { cards: [], rest: body ?? "" };
   const { cards, rest } = cardsIn(body), occurrences = new Map();
-  if (kind === "question" && !cards.length && status === "done" && body.trim()) cards.push({ type: "card", front: title, back: body, line: 0 });
+  if (!cards.length && answers(entry)) cards.push({ type: "card", front: title, back: body, line: 0 });
   return { rest, cards: cards.map((card) => {
     const base = `${id}-${markOf(card.front)}`, n = occurrences.get(base) ?? 0;
     occurrences.set(base, n + 1);

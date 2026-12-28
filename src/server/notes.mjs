@@ -4,9 +4,10 @@
 // text and return to the top on export.
 import { hash } from "node:crypto";
 import { mergeBibliography } from "./bibliography.mjs";
+import { CERTAINTY, KNOWN_KINDS, KNOWN_RELATIONS, hadStatus, settled } from "./former-kinds.mjs";
 import { normalizeMetadata } from "./metadata.mjs";
 import { prefix } from "./values.mjs";
-import { CERTAINTY, KINDS, RELATIONS, STATUS, hasCertainty, hasStatus } from "../shared/vocabulary.mjs";
+import { STATUS } from "../shared/vocabulary.mjs";
 
 const BLOCK = "obsidian-eigenschaften";
 /** Obsidian hides `%% … %%`; everything from here on is written by the export and removed by the import. */
@@ -65,7 +66,7 @@ export function frontmatter(properties, more = []) {
 
 export const validUrl = (url) => typeof url === "string" && url.length <= 2000 && /^https?:\/\/\S+$/i.test(url);
 const FIELDS = new Set(["id", "kind", "status", "file", "file_sha256", "filename", "origin", "review", "position", "certainty", "successor",
-  "bibliography", "metadata", "body", "appendix", ...RELATIONS].map(key => "astwerk_" + key));
+  "bibliography", "metadata", "body", "appendix", ...KNOWN_RELATIONS].map(key => "astwerk_" + key));
 /** Properties without a field here. `created` and `updated` are ours in notes an export wrote, but only above `astwerk_body`, its last line. */
 export function foreignBlocks({ properties, blocks }, kind = properties.astwerk_kind, details = noteDetails(properties, kind)) {
   const exported = properties.astwerk_id !== undefined || properties.astwerk_kind !== undefined, last = blocks.findIndex(({ key }) => key === "astwerk_body");
@@ -78,8 +79,9 @@ export function foreignBlocks({ properties, blocks }, kind = properties.astwerk_
       case "astwerk_metadata": return !!details.metadata;
       case "astwerk_bibliography": return !!details.bibliography;
       case "astwerk_certainty": return !!details.certainty;
-      case "astwerk_kind": return KINDS.includes(value);
-      case "astwerk_status": return hasStatus(kind) && STATUS.includes(value);
+      case "astwerk_successor": return details.certainty === "outdated" && titlesIn(value).length === 1;
+      case "astwerk_kind": return KNOWN_KINDS.includes(value);
+      case "astwerk_status": return hadStatus(kind) && STATUS.includes(value);
       case "astwerk_origin": return typeof value === "string" && value.length <= 200;
       case "astwerk_review": return value === "true" || value === "false";
       case "astwerk_body": case "astwerk_appendix": return typeof value === "string" && /^[a-f0-9]{16}$/.test(value);
@@ -107,9 +109,9 @@ export function splitProperties(text) {
 export const stripAppendix = (body) => { const at = body.lastIndexOf(`\n\n${APPENDIX}\n`); return at < 0 ? body : body.slice(0, at); };
 
 const readable = (read) => { try { return read() ?? undefined; } catch { return undefined; } };
-/** Literature data, details and certainty a note carries as properties. */
+/** Literature data and details a note carries as properties, and how certain an earlier version called it. */
 export function noteDetails(properties, kind) {
-  const certainty = hasCertainty(kind) && CERTAINTY.includes(properties.astwerk_certainty) ? properties.astwerk_certainty : undefined;
+  const certainty = ["finding", "decision"].includes(kind) && CERTAINTY.includes(properties.astwerk_certainty) ? properties.astwerk_certainty : undefined;
   return { bibliography: readable(() => mergeBibliography(null, JSON.parse(properties.astwerk_bibliography))),
     metadata: readable(() => normalizeMetadata(JSON.parse(properties.astwerk_metadata))), ...(certainty && { certainty }) };
 }
@@ -132,17 +134,21 @@ export function noteBody({ properties, body }) {
   return !suffix || lines.every(line => /^- #\d+: \[\[[^\[\]\n]+\]\]$/.test(line)) ? before : body;
 }
 
+/** The titles that `[[file]]`, `[[file#heading]]` and `[[file|title]]` name. */
+const titlesIn = (links = []) => [links].flat().flatMap((text) => Array.from(String(text).matchAll(/\[\[([^[\]|#^\n]+)(?:[#^][^[\]|\n]*)?(?:\|([^\]\n]+))?\]\]/g), ([, file, title]) => (title ?? file.split("/").at(-1)).trim())).filter(Boolean);
 /** The entry a single Markdown note becomes. Preserve the original value
  * of a title property when a short or user-chosen title takes its place. */
-export function noteFields(text, fileName, selected) {
+export function noteFields(text, fileName, selected, { preserveBody = false } = {}) {
   const note = parseNote(text), { properties } = note;
-  const kind = KINDS.includes(properties.astwerk_kind) ? properties.astwerk_kind : "document";
+  const kind = KNOWN_KINDS.includes(properties.astwerk_kind) ? properties.astwerk_kind : "document";
   const stated = typeof properties.title === "string" && properties.title.trim();
   const title = prefix(stated || headingOf(note.body) || String(fileName ?? "Notiz").replace(/\.\w+$/, ""), 500) || "Ohne Titel";
   let body = noteBody(note);
   if (stated && (selected ?? title) !== stated && !body.includes(stated)) body = [stated, body].filter(Boolean).join("\n\n");
-  const details = noteDetails(properties, kind);
-  return { title, body: withProperties(body, foreignBlocks(note, kind, details)), kind,
-    status: hasStatus(kind) && STATUS.includes(properties.astwerk_status) ? properties.astwerk_status : undefined,
-    url: validUrl(properties.url) ? properties.url : undefined, ...details };
+  const { certainty, ...details } = noteDetails(properties, kind), status = hadStatus(kind) && STATUS.includes(properties.astwerk_status) ? properties.astwerk_status : undefined;
+  // An earlier version may have named other notes here. They do not come along, so the text says what they are called.
+  const [successor] = certainty === "outdated" ? titlesIn(properties.astwerk_successor) : [], against = titlesIn(properties.astwerk_contradicts), others = new Set([...(successor ? [successor] : []), ...against]);
+  const { items: [entry], notes } = settled({ items: [{ id: 0, title, body: withProperties(body, foreignBlocks(note, kind, { ...details, certainty })), kind, certainty, status, successor, metadata: details.metadata }, ...Array.from(others, (name) => ({ id: name, kind: "note", title: name, body: "" }))],
+    links: [...new Set(against)].map((name) => ({ from: 0, to: name, relation: "contradicts" })) }, { byTitle: true, preserveBody });
+  return { title, body: entry.body, kind: entry.kind, status: entry.status ?? undefined, url: validUrl(properties.url) ? properties.url : undefined, ...details, ...(entry.metadata && { metadata: entry.metadata }), ...(notes?.length && { notes }) };
 }

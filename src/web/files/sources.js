@@ -1,30 +1,24 @@
-// Sources and what rests on them, in the sheet of an open entry: the details of
-// a source, what supports a finding or a decision, how sure it is and what
-// replaced it. Everything is read from the entries; there is no second list.
-import { $, $$, ACTIONS, S, api, ask, byName, guard, html, hueOf, icon, item, kindIcon, kindName, openDialog, patchEntry, pathOf, reload, t, tc, toast, update } from "../core.js";
-import { hasCertainty } from "../../shared/vocabulary.mjs";
+// Sources in the sheet of an open entry: what is known about one, and how it is
+// filled in or looked up. Everything is read from the entry; there is no second
+// list.
+import { $$, ACTIONS, S, api, ask, guard, html, icon, item, patchEntry, reload, t, tc, toast, update } from "../core.js";
 import { here } from "../parts.js";
 import { citation, dateName, isSource, joined, people, typeName, typedDate, typedName, types, unknown } from "./bibliography.js";
 import { openOverview } from "./overview.js";
 
 /** An action on what a button names. What somebody is still writing is saved first: it is no change in the meantime. */
 const on = (run) => guard(async (el) => { await here.editor?.flush(); return run(Number(el.dataset.id), el); });
-/** An unrelated edit may be retried after a warning. A changed field is
- * never accepted as a basis, even if it is first touched on a later retry. */
+/** Saves details of a source. An unrelated edit may be retried after a warning.
+ * A changed detail is never accepted as a basis, even if it is first touched on a later retry. */
 function saver(id) {
   const base = item(id), { project, generation } = S.data;
   let revision = base.item_revision;
-  return async (patch) => {
+  return async (bibliography) => {
     const current = item(id), conflict = () => new Error(t("The entry has changed in the meantime. Copy your draft and reopen the entry to review the current version."));
     if (!current || S.data.project.id !== project.id || S.data.generation !== generation || current.created !== base.created) throw conflict();
-    if (current.item_revision !== base.item_revision) {
-      const overlaps = patch.bibliography
-        ? Object.keys(patch.bibliography).some(key => JSON.stringify(current.bibliography?.[key]) !== JSON.stringify(base.bibliography?.[key]))
-        : current.successor !== base.successor;
-      if (overlaps) throw conflict();
-    }
+    if (current.item_revision !== base.item_revision && Object.keys(bibliography).some((key) => JSON.stringify(current.bibliography?.[key]) !== JSON.stringify(base.bibliography?.[key]))) throw conflict();
     try {
-      const { known } = await patchEntry(id, { ...patch, expected_revision: revision });
+      const { known } = await patchEntry(id, { bibliography, expected_revision: revision });
       await reload(undefined, known);
     } catch (error) {
       if (error.status !== 409) throw error;
@@ -89,7 +83,7 @@ async function editSource(id) {
     }
     if (!Object.keys(patch).length) return;
     opened.add(id);
-    await save({ bibliography: patch });
+    await save(patch);
   } });
 }
 async function fetchDetails(id, button) {
@@ -103,77 +97,8 @@ async function fetchDetails(id, button) {
   } finally { button.disabled = false; }
 }
 
-// ── What supports a finding or a decision ───────────────────
-
-/** Links the panel lists itself; the strip of links leaves them out. */
-export const isEvidence = ({ id, kind }, { to, relation }) => relation === "supports" && to === id && hasCertainty(kind);
-const evidenceOf = (entry) => S.data.links.filter((link) => isEvidence(entry, link) && item(link.from));
-const chip = (peer, remove) => html`<span class="ev-chip"><button type="button" data-act="follow" data-id="${peer.id}">${icon(kindIcon(peer), 13)}<span>${peer.title}</span></button>${remove}</span>`;
-
-export function evidencePanel(entry) {
-  const { id, certainty, successor } = entry, basis = evidenceOf(entry), next = item(successor), replaced = S.data.items.filter((other) => other.successor === id), nothing = (words) => html`<span class="unknown">${words}</span>`;
-  const row = (label, content) => html`<div class="ev-row"><span class="ev-label">${label}</span>${content}</div>`;
-  return hasCertainty(entry.kind) && html`<section class="evidence" aria-label="${t("Origin and assessment")}">
-    ${row(t("Supported by"), html`${basis.length ? basis.map(({ id: link, from }) => chip(item(from), html`<button type="button" class="ev-remove" data-act="ev-remove" data-id="${link}" aria-label="${t("Remove evidence “{name}”", { name: item(from).title })}" title="${t("Remove evidence")}">${icon("x", 12)}</button>`)) : nothing(t("No evidence"))}
-      <button type="button" class="ev-add" data-act="ev-add" data-id="${id}" title="${t("Add evidence")}">${icon("plus", 13)}<span class="vh">${t("Evidence")}</span></button>`)}
-    <div class="ev-row"><label class="ev-label" for="ev-certainty">${t("Assessment")}</label>
-      <select id="ev-certainty" data-id="${id}"><option value="">${t("Not marked")}</option>${[["confirmed", t("confirmed")], ["uncertain", t("uncertain")], ["outdated", t("outdated")]].map(([value, label]) => html`<option value="${value}" ${value === certainty && "selected"}>${label}</option>`)}</select></div>
-    ${certainty === "outdated" && row(t("Replaced by"), html`${next ? chip(next) : nothing(successor ? t("#{id} Not available", { id: successor }) : t("No successor specified"))}
-      <button type="button" class="ev-add" data-act="ev-successor" data-id="${id}">${next ? t("Change") : t("Choose")}</button>`)}
-    ${replaced.length > 0 && row(t("Replaced"), replaced.map((peer) => chip(peer)))}
-  </section>`;
-}
-
-/** Asks for one entry or `many`; `save` gets their ids, `clear` names a way to choose none. Otherwise the dialog waits for a choice. */
-function pick(title, entries, many, save, clear) {
-  const closed = openDialog(html`<h2>${title}</h2><input id="pick-filter" type="search" placeholder="${t("Search…")}" autocomplete="off" autofocus>
-    <div class="pick-list ev-picks" id="pick-list">${entries.map((entry) => {
-    const place = pathOf(entry.parent) || S.data.project.name, cited = citation(entry.bibliography);
-    return html`<label class="pick" style="--h:${hueOf(entry.id)}" data-text="${`${place} ${entry.title} ${cited}`.toLocaleLowerCase("de")}"><input type="${many ? "checkbox" : "radio"}" name="peer" value="${entry.id}"><span><b>${entry.title}</b><small>${kindName(entry)} · ${cited || place}</small></span></label>`;
-  })}</div>
-    <div class="actions"><button value="cancel" class="btn" formnovalidate>${t("Cancel")}</button>${clear && html`<button value="clear" class="btn">${clear}</button>`}<button value="go" class="btn primary">${t("Apply")}</button></div>`, false, (answer) => {
-    const chosen = answer === "clear" ? [null] : $$("#pick-list :checked").map(({ value }) => Number(value));
-    if (chosen.length) return save(chosen);
-    $("#pick-list .pick:not([hidden]) input")?.focus();
-    return false;
-  });
-  $("#pick-filter").addEventListener("input", ({ target }) => { const words = target.value.trim().toLocaleLowerCase("de"); for (const row of $$("#pick-list .pick")) row.toggleAttribute("hidden", !row.dataset.text.includes(words)); });
-  return closed;
-}
-async function addEvidence(id) {
-  const linked = new Set(evidenceOf(item(id)).map(({ from }) => from)), rank = ({ kind, file }) => (kind === "source" ? 0 : file ? 1 : 2);
-  const entries = S.data.items.filter((entry) => entry.id !== id && !linked.has(entry.id) && (["source", "note", "document"].includes(entry.kind) || entry.file || entry.bibliography)).sort((a, b) => rank(a) - rank(b) || byName(a.title, b.title));
-  if (!entries.length) return toast(t("No source, file or note in the project yet."));
-  await pick(t("Add evidence"), entries, true, async (sources) => {
-    const { id: project, rev } = S.data.project;
-    try { await api("PUT", `/api/projects/${project}/evidence`, { to: id, sources, expected_revision: rev }); } finally { await reload(); }
-  });
-}
-async function removeEvidence(id) {
-  const link = S.data.links.find((each) => each.id === id), { id: project, rev } = S.data.project;
-  if (!link) return;
-  const { from, to, relation } = link;
-  await api("DELETE", `/api/links/${id}?project=${project}&expected_revision=${rev}`);
-  await reload();
-  // The button that was pressed is gone; the keyboard goes on at the next one.
-  if (document.activeElement === document.body) $(".ev-add")?.focus({ preventScroll: true });
-  toast(t("Evidence removed"), "", { label: t("Undo"), run: guard(async () => { await api("POST", "/api/links", { from, to, relation }); await reload(); }) });
-}
-async function chooseSuccessor(id) {
-  const { successor: now } = item(id), save = saver(id), entries = S.data.items.filter((entry) => entry.id !== id && hasCertainty(entry.kind) && entry.certainty !== "outdated").sort((a, b) => b.created.localeCompare(a.created));
-  if (!entries.length && !now) return toast(t("There is no other knowledge or decision yet."));
-  await pick(t("What replaces this entry?"), entries, false, ([successor]) => save({ successor }), now && t("Remove reference"));
-}
-document.addEventListener("change", ({ target }) => {
-  const { id, value } = target;
-  if (id === "ev-certainty") on(async (entry) => { if (!await update(entry, { certainty: value || null })) target.value = item(entry)?.certainty ?? ""; })(target);
-});
-
 Object.assign(ACTIONS, {
   "sources-overview": guard(openOverview),
   "src-edit": on(editSource),
   "src-fetch": on(fetchDetails),
-  "ev-add": on(addEvidence),
-  "ev-remove": on(removeEvidence),
-  "ev-successor": on(chooseSuccessor),
 });

@@ -1,8 +1,9 @@
 // The rooms beside the map: which there are and what their frames say, their
 // surfaces, and what fills them once somebody comes near. Sources and files are
 // two shelves of the same entries, with the topics of the project as folders.
-import { $, $$, S, area, guard, html, isImage, isTopic, language, locale, msg, observeCovers, shows, t, tn, trail, viewerKind } from "../core.js";
+import { $, $$, S, guard, html, isImage, isTopic, language, locale, msg, observeCovers, shows, t, tn, trail, viewerKind } from "../core.js";
 import { part } from "../parts.js";
+import { branch } from "./folders.js";
 import { bindLibrary } from "./library.js";
 import { temporaryRoom, temporarySurface } from "./temporary.js";
 import { bindTodos, todoRoom, todoSurface } from "./todos.js";
@@ -38,7 +39,7 @@ function shelves() {
     return { key, label, sign, list, summary, formats, folders, way, tally: (id) => inside.get(id)?.length ?? 0 };
   };
   index = { items, language: language(), shelves: [shelf("sources", t("Sources"), "source", t("Add a source"), ({ kind }) => kind === "source"),
-    shelf("documents", t("Files"), "document", t("Import files"), (entry) => entry.kind === "document" || (!!entry.file && area(entry) === "sources"))] };
+    shelf("documents", t("Files"), "document", t("Import files"), (entry) => entry.kind === "document" || !!entry.file)] };
   return index.shelves;
 }
 
@@ -81,6 +82,11 @@ function restore(root, { tops, places, selection }) {
   if (selection) found.setSelectionRange(...selection);
 }
 
+/** What a library remembers. In another branch of the map it begins with what belongs there; up and back lead to all the rest. */
+function viewIn(before = {}) {
+  const here = branch(), { gallery, alpha } = before;
+  return here === (before.branch ?? null) ? before : { gallery, alpha, branch: here, at: String(here ?? "all"), history: here === null ? ["all"] : ["all", String(here)], step: Number(here !== null) };
+}
 /**
  * Fills the rooms of a new board as soon as somebody sees them. `state`: what the board remembers per project; `frame(room)` moves its camera there;
  * `remember()` keeps a change of the state; `again`: the same project was open before. Answers `{ show(key, filter), task(id), close() }`.
@@ -91,7 +97,7 @@ export function furnish(stage, rooms, { state, frame, remember, again }) {
   /** The library of a room, filled when it is first needed. */
   function enter(room) {
     if (!room?.formats || open.has(room.key)) return open.get(room?.key);
-    const { key } = room, view = views.get(key) ?? {};
+    const { key } = room, view = viewIn(views.get(key));
     views.set(key, view);
     open.set(key, bindLibrary(rootOf(room), room, view, { covers, remember, enter: () => { if (stage.dataset.room !== key) frame(room); } }));
     settle(room);

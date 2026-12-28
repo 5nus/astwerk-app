@@ -75,12 +75,12 @@ test("filter, choice and what is being typed outlive drawings and changes from o
 test("order and appearance stay, and cards name the order they stand in", async (t) => {
   const { page, add, open, texts, button } = await room(t), ice = await add("topic", "Ice"), deep = await add("topic", "Deep", ice), report = await add("document", "Report", deep, { body: "Words of the report." });
   await add("note", "Below the report", report);
-  await add("question", "Why?", ice);
+  await add("note", "Why?", ice, { origin: "Claude" });
   await open("contents");
-  await page.locator('[data-act="contents-sort"][data-by="status"]').click();
+  await page.locator('[data-act="contents-sort"][data-by="origin"]').click();
   assert.deepEqual([(await texts(`${ROW} .cn-open`))[0], await page.locator("th[aria-sort]").getAttribute("aria-sort")], ["Why?", "ascending"]);
   await page.locator('[data-mode="cards"]').click();
-  assert.equal(await page.locator("#cn-sort option:checked").textContent(), "By status");
+  assert.equal(await page.locator("#cn-sort option:checked").textContent(), "By author");
   await page.locator("#cn-sort").selectOption("topic");
   assert.deepEqual(await texts(".cn-group h2"), ["Ice1", "Ice › Deep2"], "what lies under a document belongs to its topic");
   assert.match((await texts(`[data-row="${report}"] .cn-words`))[0], /^Words of the report/);

@@ -37,6 +37,13 @@ test("repeated board reads respect revisions, other clients and project changes 
   assert.deepEqual(await read(), latest);
 });
 
+test("the board shows what an AI app of the version before stores as what it is now", async () => {
+  const id = await project("Pond"), older = new DatabaseSync(path.join(app.dir, "astwerk.db"));
+  try { older.prepare("INSERT INTO items(project_id, kind, title, body, status, created_at, updated_at) VALUES (?, 'question', 'How deep is it?', '', 'open', '2026-05-01T08:00:00.000Z', '2026-05-01T08:00:00.000Z')").run(id); }
+  finally { older.close(); }
+  assert.deepEqual((await ok("GET", `/projects/${id}`)).items.map(({ kind, status, title }) => [kind, status, title]), [["task", "open", "How deep is it?"]]);
+});
+
 test("a body that is no object is refused, not an internal error [B3]", async () => {
   const id = await project("Eingaben");
   for (const body of [null, 5, "x", [], true]) await refused(400, "POST", `/projects/${id}/items`, body);
@@ -99,6 +106,23 @@ test("merging lets references in other projects follow, and undo brings all back
   await refused(409, "POST", `/projects/${one}/undo`, { undo_token: merged.undo_token });
   await ok("POST", `/projects/${one}/undo`, { undo_token: merged.undo_token, related: merged.related });
   assert.equal(await bodyOf(), `[[#${source.id}]]`);
+});
+
+test("two linked entries become one when merged, with nothing left over", async () => {
+  const id = await project("Zusammen"), link = (from, to) => ok("POST", "/links", { from, to, relation: "relates" });
+  const [source, target, third] = [await entry(id, "Regenrinne", { body: "Sie fehlt." }), await entry(id, "Rinne am Hof", { body: "Sie ist weg." }), await entry(id, "Putz")];
+  await link(source.id, target.id);
+  await link(third.id, source.id);
+  await ok("POST", `/projects/${id}/merge`, { source: source.id, target: target.id, expected_revision: await revision(id) });
+  const { items, links } = await ok("GET", `/projects/${id}`);
+  assert.deepEqual([items.map((item) => item.id).sort(), links.map(({ from, to }) => [from, to])], [[target.id, third.id].sort(), [[third.id, target.id]]]);
+  // Two addresses do not fit into one entry. What is left over stays below it and is linked with it as before.
+  const [one, other] = [await entry(id, "Seite", { kind: "source", url: "https://example.org/a" }), await entry(id, "Seite", { kind: "source", url: "https://example.org/b" })];
+  await link(one.id, other.id);
+  await ok("POST", `/projects/${id}/merge`, { source: one.id, target: other.id, expected_revision: await revision(id) });
+  const after = await ok("GET", `/projects/${id}`), kept = after.items.find(({ parent }) => parent === other.id);
+  assert.equal(kept.url, "https://example.org/a");
+  assert.ok(after.links.some(({ from, to }) => from === kept.id && to === other.id));
 });
 
 test("search finds a change at once", async () => {
@@ -305,19 +329,13 @@ test("P01/U05/U03: including a reference requires the shown source and destinati
   assert.equal((await ok("GET", "/projects/" + to)).items.length, 1);
 });
 
-test("P02/E1/U03: template fields cannot select extra content, save broken names or duplicate the acknowledged copy", async () => {
-  const id = await project("Template project");
-  await entry(id, "Topic", { kind: "topic" });
-  await entry(id, "Not in the template");
-  const input = { project: id, expected_revision: await revision(id), name: "Template", kind: "project", contents: false };
-  for (const patch of [{ name: "a\ud800b" }, { name: "a\0b" }, { contents: "false" }, { kind: ["document"] }, { kind: "note" }, { expected_revision: [] }])
-    await refused(400, "POST", "/templates", { ...input, ...patch });
-  const body = { ...input, request_id: "template-test" };
-  const made = await ok("POST", "/templates", body);
-  assert.equal(made.entries, 1);
-  assert.deepEqual(await ok("POST", "/templates", body), made);
-  const loaded = await ok("GET", "/templates/" + made.id);
-  assert.deepEqual(loaded.content.entries.map(({ title }) => title), ["Topic"]);
-  await ok("DELETE", "/templates/" + made.id + "?expected_revision=" + made.revision);
-  await refused(404, "POST", "/templates", body);
+test("retired templates cannot silently create empty entries or projects", async () => {
+  const id = await project("Older client");
+  const before = await ok("GET", "/projects");
+  await refused(400, "POST", "/projects", { name: "Copy", templateId: 12 });
+  await refused(400, "POST", "/projects", { name: "Basic", template: true });
+  await refused(400, "POST", `/projects/${id}/items`, { kind: "document", title: "Minutes", templateId: 12 });
+  await refused(404, "POST", "/templates", { kind: "project", project: id, name: "Copy" });
+  assert.deepEqual(await ok("GET", "/projects"), before);
+  assert.deepEqual(await ok("GET", "/templates"), []);
 });
