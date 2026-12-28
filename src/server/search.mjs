@@ -1,7 +1,7 @@
 // Searching and comparing the entries of a project. They stay in memory
 // between two questions; each question first asks SQLite what has changed, so
 // the answer is always that of the stored state.
-import { UserError, missing } from "./errors.mjs";
+import { UserError, conflict, missing } from "./errors.mjs";
 import { links as linksOf, toItem } from "./items.mjs";
 import { alpha } from "./limits.mjs";
 import { project as projectOf } from "./projects.mjs";
@@ -67,7 +67,7 @@ function describePage(hits, includePath) {
   return results;
 }
 
-/** Returns { total, results: [{ item, path, excerpt, … }], next_offset? }. */
+/** Returns { revision, total, results: [{ item, path, excerpt, … }], next_offset? }. */
 export function find(db, id, options = {}) {
   const query = text(options.query ?? "", "Suche", 200).trim();
   const kinds = listOf(options.kinds, "kinds"), excludeKinds = listOf(options.excludeKinds, "excludeKinds"), statuses = listOf(options.status, "status");
@@ -77,12 +77,14 @@ export function find(db, id, options = {}) {
   const filters = { query, kinds, excludeKinds, statuses, within: branches("within"), exclude: branches("exclude"),
     titlesOnly: options.titlesOnly === true, limit: Math.max(1, Math.min(100, Number(options.limit) || 30)), offset: identifier(options.offset ?? 0, "Ungültige Position.") };
   return db.read(() => {
-    const { items, tree } = entriesOf(db, projectOf(db, id).id);
+    const { id: project, rev } = projectOf(db, id);
+    if (options.expected_revision !== undefined && options.expected_revision !== rev) throw conflict("Projekt wurde geändert. Abfrage mit neuer Revision beginnen.", rev, { project });
+    const { items, tree } = entriesOf(db, project);
     for (const branch of [...filters.within, ...filters.exclude]) if (!tree.byId.has(branch)) throw missing(`Bereich #${branch} nicht gefunden`);
     const { total, results: hits } = rankItems(items, filters, tree);
     const results = describePage(hits, !options.fields?.length || options.fields.includes("path"));
     const next = filters.offset + results.length;
-    return { total, results, ...(next < total && { next_offset: next }) };
+    return { revision: rev, total, results, ...(next < total && { next_offset: next }) };
   });
 }
 

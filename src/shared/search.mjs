@@ -29,7 +29,8 @@ function termOf(raw, phrase) {
   if (!phrase) text = text.replace(/^[.,;:!?()[\]{}<>"']+|[.,;:!?()[\]{}<>"']+$/g, "") || text;
   if (!phrase && /^[\p{L}\p{N}]+$/u.test(text)) return { ...plainTerm(text), raw };
   const parts = text.match(/[\p{L}\p{N}]+/gu) ?? [], together = parts.join(""), joined = !phrase && together.length >= 3 && /[-'._]/.test(text) ? together : null;
-  return { ...plainTerm(text), raw, plain: false, phrase, joined, sequence: parts.length > 1 ? ` ${skeleton(parts.join(" "))}` : null, stems: joined ? stems(joined) : [], synonyms: joined && synonymsOf(joined) };
+  return { ...plainTerm(text), raw, plain: false, phrase, joined,
+    sequence: parts.length > 1 ? ` ${skeleton(parts.join(" "))}` : null, stems: joined ? stems(joined) : [], synonyms: joined && synonymsOf(joined) };
 }
 export function parse(query) {
   const list = Array.from(String(query ?? "").normalize("NFC").matchAll(/["“„]([^"“”„]+)["“”]|(\S+)/g), ([, phrase, word]) =>
@@ -62,6 +63,17 @@ function synonym({ synonyms }, field) {
   for (const stem of synonyms.stems) if (field.stems.has(stem)) return SYNONYM;
   return 0;
 }
+// Check the neighbours of every occurrence, including supplementary
+// Unicode characters. An occurrence inside a word can precede a valid one.
+function phraseAt(text, phrase) {
+  for (let at = text.indexOf(phrase); at >= 0; at = text.indexOf(phrase, at + 1)) {
+    const end = at + phrase.length;
+    if (/[\p{L}\p{M}\p{N}]$/u.test(text.slice(Math.max(0, at - 2), at))) continue;
+    if (!/^[\p{L}\p{M}\p{N}]/u.test(text.slice(end, end + 2))) return at;
+  }
+  return -1;
+}
+
 /** The best match of a word, typing errors aside; 0 if there is none. */
 function quality(term, field) {
   if (field === EMPTY) return 0;
@@ -77,6 +89,13 @@ function quality(term, field) {
     // "Entscheidungen" reaches "Architekturentscheidung".
     if (term.stems.some((stem) => stem.length >= 5 && stem !== skel && field.line.includes(stem))) return COMPOUND;
     return synonym(term, field);
+  }
+  if (term.phrase) {
+    if (phraseAt(field.folded, text) >= 0) return EXACT;
+    if (phraseAt(field.skeleton, skel) >= 0) return UMLAUT;
+    // The index also appends compound spellings that never stood next to each other.
+    return term.sequence && field.line.includes(term.sequence + " ") &&
+      (" " + field.skeleton.replace(/[^\p{L}\p{M}\p{N}]+/gu, " ") + " ").includes(term.sequence + " ") ? UMLAUT : 0;
   }
   if (field.folded.includes(text)) return EXACT;
   if (field.skeleton.includes(skel) || (term.sequence && field.line.includes(term.sequence))) return UMLAUT;
@@ -183,7 +202,7 @@ function marker(query) {
     const folded = text.toLocaleLowerCase("de");
     let first = Infinity;
     for (const term of query) {
-      const at = folded.indexOf(term.raw);
+      const at = term.phrase ? phraseAt(folded, term.raw) : folded.indexOf(term.raw);
       if (at < 0) continue;
       marks?.add(term.raw);
       seen?.add(term);
@@ -361,7 +380,8 @@ export function rankItems(items, { query = "", titlesOnly = false, limit = 30, o
     found = docs.filter(({ hits }) => words.every((term, index) => term.optional || (matched(hits[index]) && !hits[index].incomplete)));
     if (!found.length && (required.length > 1 || required.some((term) => term.pieces))) {
       const worth = (hit) => (hit.incomplete ? PART * hit.share : Number(matched(hit)));
-      for (const doc of docs) doc.weight = words.reduce((sum, term, index) => sum + (term.optional ? 0 : rarity[index] * worth(doc.hits[index])), 0);
+      for (const doc of docs) doc.weight = words.some((term, k) => term.phrase && !matched(doc.hits[k])) ? 0
+        : words.reduce((sum, term, index) => sum + (term.optional ? 0 : rarity[index] * worth(doc.hits[index])), 0);
       const best = docs.reduce((most, doc) => Math.max(most, doc.weight), 0);
       found = best ? docs.filter((doc) => doc.weight >= best * PARTIAL) : [];
       partial = found.length > 0;
@@ -375,7 +395,9 @@ export function rankItems(items, { query = "", titlesOnly = false, limit = 30, o
   found = found.toSorted((a, b) => (partial ? b.weight - a.weight : 0) || tier(a) - tier(b) || b.score - a.score
     || (words.length ? String(b.entry.updated ?? "").localeCompare(String(a.entry.updated ?? "")) : 0) || place(a) - place(b));
   const shown = words.flatMap((term) => term.pieces ?? [term]), mark = marker(shown), start = Math.max(0, offset);
-  return { total: found.length, results: found.slice(start, start + Math.max(1, Math.min(500, limit))).map(({ entry, approximate = false, synonym: synonymous = false, compound = false }) => ({
+  // The local list walks the full ranking and describes only visible entries.
+  const end = limit === Infinity ? found.length : start + Math.max(1, Math.min(500, limit));
+  return { total: found.length, results: found.slice(start, end).map(({ entry, approximate = false, synonym: synonymous = false, compound = false }) => ({
     item: entry,
     describe({ size = 0, includePath = true } = {}) {
       const marks = new Set(), excerpt = size ? passage(entry.body, shown, mark, marks, size) : windowAround(entry.body, mark, marks);

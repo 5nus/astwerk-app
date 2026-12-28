@@ -4,7 +4,7 @@
 // to titles. Chat apps search with the same filters and the same function.
 //
 // The field unfolds into a sheet that hangs where the field is.
-import { $, $$, ACTIONS, S, SETTLE, brought, byline, depthOf, draw, entriesIn, fill, guard, highlight, html, icon, isTopic, item, kindPlural, matter, moves, pinned, place, publicView, recent, sign, splitView, subtree, t, tn, trail } from "../core.js";
+import { $, $$, ACTIONS, S, SETTLE, brought, byline, depthOf, draw, entriesIn, fill, guard, highlight, html, icon, isTopic, item, kindPlural, matter, moves, pinned, place, publicView, recent, sign, splitView, subtree, t, tn, topicPaths, trail } from "../core.js";
 import { rankItems, searchTree } from "../../shared/search.mjs";
 import { KINDS } from "../../shared/vocabulary.mjs";
 import { openItem, showInTree } from "../parts.js";
@@ -37,10 +37,10 @@ export function open(from = null) {
   if (!S.data) return;
   const box = $("#search-box"), field = box.getBoundingClientRect(), closed = !isOpen();
   // One that is still being drawn away makes room for the new one.
-  if (closed) { active = 0; hang(field); $(".search.leaving")?.remove(); }
+  if (closed) { hang(field); $(".search.leaving")?.remove(); }
   query = $("#search").value.trim();
   document.body.classList.add("searching");
-  drawSheet();
+  drawSheet({ keep: !closed });
   if (closed && field.width && moves()) unfold(box, field);
 }
 /** Out of the field, whose words travel along to the edge of the sheet. */
@@ -91,20 +91,29 @@ export function refresh() {
   const next = searchScope();
   if (next !== scope) filter.within = scope = next;
   if (!S.data) close();
-  else if (isOpen()) drawSheet();
+  else if (isOpen()) drawSheet({ keep: true });
 }
 
 // ── The filters: always there, never in front ───────────────
 
+// Both menus and the spoken summary use the same names. Only repeated
+// titles need a path. topicPaths also distinguishes identical paths by ID.
+let branchNames = new Map();
+function nameBranches() {
+  const topics = subtree(null).filter(isTopic), byName = Map.groupBy(topics, topic => topic.title);
+  const paths = new Map(topicPaths().map(({ id, path }) => [id, path]));
+  branchNames = new Map(topics.map(({ id, title }) => [id, byName.get(title).length === 1 ? title : paths.get(id)]));
+}
 function branches(none, chosen) {
   const current = item(S.view === "tree" ? trail(S.cursor).findLast(isTopic)?.id : S.view === "topic" ? S.topic : null);
-  const option = ({ id, title }, name = title) => html`<option value="${id}" ${id === chosen && "selected"}>${name}</option>`;
-  return html`<option value="">${none}</option>${current && html`<option value="${current.id}">${t("Current topic:")} ${current.title}</option><option disabled>──────────</option>`}${subtree(null).filter(isTopic).map((topic) => option(topic))}`;
+  const option = ([id, name]) => html`<option value="${id}" ${id === chosen && "selected"}>${name}</option>`;
+  return html`<option value="">${none}</option>${current && html`<option value="${current.id}">${t("Current topic:")} ${branchNames.get(current.id)}</option><option disabled>──────────</option>`}${Array.from(branchNames, option)}`;
 }
 function chips() {
   return KINDS.map((kind) => {
     const only = filter.only.has(kind), without = filter.without.has(kind);
-    return html`<button type="button" class="sp-chip${only && " only"}${without && " without"}" data-act="sp-kind" data-kind="${kind}" aria-pressed="${only || without}" title="${t("Click: only {kind} · again: without {kind} · again: reset", { kind: kindPlural(kind) })}">${kindPlural(kind)}</button>`;
+    const label = kindPlural(kind), mode = only ? t("only {kinds}", { kinds: label }) : without ? t("without {kinds}", { kinds: label }) : t("{kind}, filter off", { kind: label });
+    return html`<button type="button" class="sp-chip${only && " only"}${without && " without"}" data-act="sp-kind" data-kind="${kind}" aria-label="${mode}" aria-pressed="${only || without}" title="${t("Click: only {kind} · again: without {kind} · again: reset", { kind: label })}">${label}</button>`;
   });
 }
 const sheet = () => html`<div class="sp-filters"><div class="sp-chips" role="group" aria-label="${t("Content types")}">${chips()}</div></div>
@@ -118,7 +127,7 @@ const sheet = () => html`<div class="sp-filters"><div class="sp-chips" role="gro
     <div class="sp-summary" role="status"></div>
   </footer>`;
 function summary({ total, results }) {
-  const names = (kinds) => [...kinds].map(kindPlural).join(", "), title = (id) => ({ title: item(id).title });
+  const names = (kinds) => [...kinds].map(kindPlural).join(", "), title = (id) => ({ title: branchNames.get(id) });
   return [
     results.length && `${tn(total, "{n} result", "{n} results")}${total > results.length ? `, ${t("{n} shown", { n: results.length })}` : ""}`,
     filter.only.size && t("only {kinds}", { kinds: names(filter.only) }), filter.without.size && t("without {kinds}", { kinds: names(filter.without) }),
@@ -137,7 +146,7 @@ function find() {
   if (onlyCommands() || !asked()) return { total: 0, results: [] };
   if (treeOf !== S.data) { treeOf = S.data; tree = searchTree(S.data.items, S.data.links); }
   const { only, without, within, exclude, titlesOnly } = filter;
-  return rankItems(S.data.items, { query, kinds: [...only], excludeKinds: [...without], titlesOnly, within: within === null ? [] : [within], exclude: exclude === null ? [] : [exclude], limit: 60 }, tree);
+  return rankItems(S.data.items, { query, kinds: [...only], excludeKinds: [...without], titlesOnly, within: within === null ? [] : [within], exclude: exclude === null ? [] : [exclude], limit: Infinity }, tree);
 }
 /** What the sheet lists: { title, list }. Before the first word: what an AI brought last and what was open last. */
 function groups(results) {
@@ -173,16 +182,23 @@ const row = (option, k) => (option.markup ??= option.hit ? hitRow(option, k) : o
 const keyOf = ({ hit, command, item: entry }, group) => (hit ? `hit-${entry.id}` : command ? (command.project ? `project-${command.project}` : `command-${command.label}`) : `entry-${group}-${entry.id}`);
 
 let listed = [];
+function groupRows(list, group, start) {
+  const visible = list[0].hit ? list.slice(0, shown) : list;
+  return visible.map((option, n) => html`<div class="sp-row" role="presentation" data-key="${keyOf(option, group)}">${row(option, start + n)}</div>`);
+}
 /** The keyboard walks all hits, but only those in sight are written out. */
 function rows() {
   const headings = !asked() || onlyCommands() || listed.length > 1, first = options.findIndex(({ hit }) => hit);
-  hits = options.filter(({ hit }) => hit).length;
   shown = Math.min(hits, Math.max(shown, BATCH, active - first + 1));
   const nothing = onlyCommands() ? !options.length && t("No matching command.") : asked() && !hits
     && `${query ? t("No results for “{q}”.", { q: query }) : t("No results.")} ${filtered() ? t("Adjust the filters or try different words.") : t("Try different words.")}`;
   let k = 0;
-  return html`${nothing && html`<p class="sp-none" data-key="none">${nothing}</p>`}${listed.map(({ title, list }, group) => html`${headings && html`<h3 class="sp-group" role="presentation" data-key="group-${group}">${title}</h3>`}${
-    list.map((option, n) => { const at = k++; return !(option.hit && n >= shown) && html`<div class="sp-row" role="presentation" data-key="${keyOf(option, group)}">${row(option, at)}</div>`; })}`)}${
+  const content = listed.map(({ title, list }, group) => {
+    const start = k;
+    k += list.length;
+    return html`${headings && html`<h3 class="sp-group" role="presentation" data-key="group-${group}">${title}</h3>`}${groupRows(list, group, start)}`;
+  });
+  return html`${nothing && html`<p class="sp-none" data-key="none">${nothing}</p>`}${content}${
     !asked() && !publicView && html`<p class="sp-tip" data-key="tip">${t("Search titles, text, file names and addresses. Put exact phrases in quotation marks.")} <kbd>&gt;</kbd> ${t("Show commands only")}</p>`}`;
 }
 /** Rows that stay glide to their new place, new ones fade in. Only what is in sight, and only one step at a time. */
@@ -214,13 +230,14 @@ function mark(scroll) {
   if (scroll) line.scrollIntoView({ block: "nearest", behavior: scroll === "soft" && moves() ? "smooth" : "instant" });
 }
 
-function drawSheet(typing = false) {
+function drawSheet({ typing = false, keep = false } = {}) {
   const pop = $("#search-pop"), result = find();
   if (!pop.childElementCount) {
     fill(pop, sheet());
     for (const type of ["scroll", "focusin"]) $(".sp-results", pop).addEventListener(type, extend);
   } else if (!typing) draw($(".sp-chips", pop), html`${chips()}`);
   if (!typing) {
+    nameBranches();
     draw($("#sp-within"), branches(t("Whole project"), filter.within));
     draw($("#sp-exclude"), branches(t("Nothing"), filter.exclude));
     $("#sp-titles").checked = filter.titlesOnly;
@@ -230,12 +247,15 @@ function drawSheet(typing = false) {
   $("#search").setAttribute("aria-expanded", "true");
   listed = groups(result.results).filter(({ list }) => list.length);
   options = listed.flatMap(({ list }) => list);
-  active = Math.min(active, Math.max(0, options.length - 1));
+  active = keep ? Math.min(active, Math.max(0, options.length - 1)) : 0;
+  hits = result.results.length;
   shown = 0;
   const list = $(".sp-results", pop), place = $(".sp-rows", list);
-  if (typing) { list.scrollTop = 0; settle(place, () => draw(place, rows())); }
+  if (!keep) list.scrollTop = 0;
+  if (typing) settle(place, () => draw(place, rows()));
   else draw(place, rows());
   mark();
+  if (shown < hits && list.scrollHeight <= list.clientHeight) extend();
   draw($(".sp-summary", pop), html`<span>${summary(result)}</span>${filtered() && html`<button type="button" class="link" data-act="sp-reset">${t("Reset filters")}</button>`}`);
 }
 /** Writes out more hits before the last one is reached, also when tabbing through them. */
@@ -280,8 +300,7 @@ const slot = $("#search-slot");
 slot.addEventListener("input", ({ target }) => {
   if (target.id !== "search") return;
   query = target.value.trim();
-  active = 0;
-  if (isOpen()) drawSheet(true); else open();
+  if (isOpen()) drawSheet({ typing: true }); else open();
 });
 slot.addEventListener("focusin", ({ target, relatedTarget }) => { if (target.id === "search") open(relatedTarget); });
 // Tabbing on past the results leaves the search; its sheet does not stay over the page.
@@ -299,7 +318,7 @@ slot.addEventListener("keydown", (e) => {
   e.preventDefault();
   if (!options.length) return;
   active = (active + (e.key === "ArrowDown" ? 1 : -1) + options.length) % options.length;
-  draw($(".sp-rows"), rows());
+  if (!$(`#opt-${active}`)) draw($(".sp-rows"), rows());
   mark(e.repeat ? "hard" : "soft");
 });
 // The mark follows the mouse too, but only a mouse that moves: rows gliding beneath it choose nothing.

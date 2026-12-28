@@ -345,3 +345,14 @@ test("F04: sentence and link boundaries preserve the visible words in a result",
   assert.equal(opening("Ein [Bild](https://example.invalid/a]b) und ![Alt](b)."), "Ein Bild und Alt.");
   assert.equal(plain("Ein [Bild](https://example.invalid/a]b) und ![Alt](b)."), "Ein Bild und Alt.");
 });
+
+test("quoted words guide excerpts and long pasted phrases stay literal", () => {
+  const item = { id: 1, title: "Test", kind: "note", parent: null,
+    body: "Rote Ampeln sind häufig. " + "Haus und Hof. ".repeat(35) + "Die rote Ampel steht." };
+  const [hit] = rankItems([item], { query: '"Rote Ampel"' }).results;
+  for (const size of [0, 104, 176]) assert.match(hit.describe({ size }).excerpt, /rote Ampel steht/);
+  assert.equal(rankItems([item], { query: '"' + "a".repeat(33000) + '"' }).total, 0);
+  assert.equal(rankItems([{ ...item, body: "𐐀rote Ampel𐐀" }], { query: '"rote Ampel"' }).total, 0);
+  const items = Array.from({ length: 501 }, (_, id) => ({ ...item, id: id + 1, body: "" }));
+  assert.equal(rankItems(items, { query: "Test", limit: Infinity }).results.length, items.length);
+});

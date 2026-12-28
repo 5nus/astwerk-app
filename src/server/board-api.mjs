@@ -405,7 +405,8 @@ export function boardRoutes(on, db, { connections, updates, support, assistant }
   // ── Finding and referring ─────────────────────────────────
   on("GET", "/projects/:id/search", ({ params: [id], query }) => find(db, id, { query: query.get("q") ?? "", within: query.getAll("within"), exclude: query.getAll("exclude"),
     kinds: query.getAll("kind"), excludeKinds: query.getAll("notKind"), titlesOnly: query.get("titles") === "1", limit: query.get("limit") ?? undefined,
-    offset: query.has("offset") ? expected(query, "offset") : 0 }));
+    offset: query.has("offset") ? expected(query, "offset") : 0,
+    expected_revision: query.has("expected_revision") ? identifier(expected(query), "expected_revision fehlt oder ist ungültig") : undefined }));
   on("GET", "/references", ({ query }) => {
     const [ids, texts] = ["ids", "texts"].map((name) => (query.get(name) ?? "").split(",").filter(Boolean).map(value => identifier(value)));
     return resolveReferences(db, allProjects(db), ids, texts, { person: true });

@@ -324,6 +324,7 @@ export default {
   "https://… Address of the source": "https://… Adresse der Quelle",
   "in the branch “{title}”": "im Ast „{title}“",
   "new entry": "neuer Eintrag",
+  "{kind}, filter off": "{kind}, Filter aus",
   "only {kinds}": "nur {kinds}",
   "or drag them here": "oder hierher ziehen",
   "titles only": "nur Titel",

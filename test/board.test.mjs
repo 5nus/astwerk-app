@@ -143,6 +143,12 @@ test("E8: search exposes a working continuation and refuses ambiguous offsets", 
   const next = await ok("GET", url + "&offset=" + first.next_offset);
   assert.equal(next.results[0].item.id, b.id);
   assert.equal(next.next_offset, undefined);
+  const continuation = url + "&offset=1&expected_revision=" + first.revision;
+  assert.equal(first.revision, await revision(id));
+  assert.deepEqual(await ok("GET", continuation), next);
+  await entry(id, "Third");
+  assert.equal((await refused(409, "GET", continuation)).code, "REVISION_CONFLICT");
+  await refused(400, "GET", continuation + "&expected_revision=1");
   for (const bad of ["-1", "1.5", "1&offset=0", "0x1"]) {
     const error = await refused(400, "GET", url + "&offset=" + bad);
     assert.match(error.error, /Position/);

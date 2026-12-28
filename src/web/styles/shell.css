@@ -187,6 +187,7 @@
   }
 }
 .sp-check { min-height: 30px; cursor: pointer; }
+.sp-summary > span { overflow-wrap: anywhere; max-height: 12vh; overflow-y: auto; }
 .sp-summary { display: flex; align-items: center; justify-content: flex-end; gap: 12px; min-width: 0; text-align: right; font-variant-numeric: tabular-nums; .link { flex: none; font-size: 12.5px; } }
 /* The commands alone, in a dialog. */
 .palette-list { max-height: min(46vh, 380px); margin: 0 -8px; overflow-y: auto; }

@@ -65,6 +65,12 @@ Astwerk uses the network for this:
 
 What a connected AI app reads goes to the provider of that app.
 
+## Search a project
+
+Use quotation marks to match whole words in order. For example, `"red light"` finds “the red light is on” and skips “red lights”. Scroll or use the arrow keys to reach every result. When two branches share a name, the filters show their paths. Press an entry type once to include only that type, again to exclude it and a third time to clear the filter. Screen readers announce each change.
+
+When an MCP search has more results, pass `next_offset` as `offset` and `revision` as `expected_revision` on the next call. If the project has changed, start again with the first page. Omitting the revision always searches the current project state.
+
 ## Find links and tasks
 
 On the dashboard, **Links** lists web addresses from sources and entry text, including entries inside closed folders. Choose a main topic to narrow the list. Select the title to read the entry or the address to open the website.

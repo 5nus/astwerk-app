@@ -550,3 +550,52 @@ test("an import preserves every document and outstanding questions can be read i
   assert.equal((await client.use("inspect_project", args)).total, 23);
   assert.deepEqual((await client.use("inspect_project", { ...args, ids: [entry.id] })).items, []);
 });
+
+test("MCP search checks the project revision across connections and respects quoted words", async t => {
+  const reader = await http(t), writer = await stdio(t);
+  const read = reader.use, write = writer.use;
+  const call = (name, args) => reader.callTool({ name, arguments: args });
+  const { id: project } = await write("create_project", { name: "Suchseiten" });
+  const note = title => ({ kind: "note", parent: null, title });
+  const add = (...titles) => write("add_items", { project, items: titles.map(note) });
+  const [first] = await add("Budget A", "Budget B", "Budget C", "Budget D");
+  const search = extra => read("search", { project, query: "Budget", fields: ["title"], limit: 2, ...extra });
+  for (const change of [
+    () => add("Budget E"),
+    () => write("update_item", { id: first.id, expected_revision: first.item_revision, title: "Budget aktuell" }),
+    revision => write("apply_project_changes", { project, expected_revision: revision, operations: [{ op: "trash", id: first.id }] }),
+  ]) {
+    const page = await search(), { next_offset: offset, revision } = page.pop();
+    assert.equal(offset, 2);
+    assert.equal(revision, (await read("inspect_project", { project, view: "tree" })).revision);
+    await change(revision);
+    const stale = await call("search", { project, query: "Budget", offset, expected_revision: revision });
+    assert.ok(stale.isError);
+    assert.match(stale.content[0].text, /Projekt wurde geändert.*neu/i);
+    assert.ok((await search({ offset })).length, "older clients can still pass only the offset");
+    const fresh = await search(), all = await search({ limit: 100 });
+    while (fresh.at(-1)?.next_offset !== undefined) {
+      const cursor = fresh.pop();
+      assert.ok(cursor.revision > revision);
+      fresh.push(...await search({ offset: cursor.next_offset, expected_revision: cursor.revision }));
+    }
+    assert.deepEqual(fresh, all);
+    assert.equal(new Set(fresh.map(hit => hit.id)).size, all.length);
+  }
+
+  await add("Rote Ampel", "Die rote Ampel steht", "Rote Ampeln", "Rote-Ampelphase", "Ampel rot", "Infrarote Ampel");
+  const titles = async query => (await search({ query, limit: 100 })).map(hit => hit.title).sort();
+  for (const query of ['"Rote Ampel"', '„Rote Ampel“', '“rote ampel”']) {
+    assert.deepEqual(await titles(query), ["Die rote Ampel steht", "Rote Ampel"]);
+  }
+  assert.deepEqual(await titles('"rote Ampel" fehlend'), ["Die rote Ampel steht", "Rote Ampel"]);
+  assert.deepEqual(await titles('"grüne Ampel" Budget'), []);
+  assert.ok((await titles("Rote Ampel")).includes("Rote Ampeln"));
+  assert.ok((await titles("Rote Ampel")).includes("Rote-Ampelphase"));
+  await add("Grün-Rot", "Rot-grün", "Rot-Gelb", "Rötlich", "Straße 42", "Straße 420", "C++");
+  assert.deepEqual(await titles('"Rot"'), ["Ampel rot", "Grün-Rot", "Rot-Gelb", "Rot-grün"]);
+  assert.deepEqual(await titles('"rot gelb"'), ["Rot-Gelb"]);
+  assert.deepEqual(await titles('"gelb rotgelb"'), [], "joined spellings are not consecutive words");
+  assert.deepEqual(await titles('"Strasse 42"'), ["Straße 42"]);
+  assert.deepEqual(await titles('"C++"'), ["C++"]);
+});
