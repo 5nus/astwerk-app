@@ -18,19 +18,36 @@ function state() {
   if (ui?.key !== key) {
     let saved = {};
     try { saved = JSON.parse(sessionStorage.getItem(key)) ?? {}; } catch { /* begins anew */ }
-    const { scope = null, selected = null, open } = saved;
+    const { scope = null, selected = null, open, position } = saved;
     const tab = Object.hasOwn(TABS, saved.tab) ? saved.tab : "notes";
     // At first the way to the latest entry is open.
     const latest = () => S.data.items.filter((entry) => area(entry) === tab && item(entry.parent)).sort((a, b) => b.updated.localeCompare(a.updated))[0];
-    ui = { key, tab, scope, selected, open: new Set(Array.isArray(open) ? open : trail(latest()?.parent).map(({ id }) => id)) };
+    ui = { key, tab, scope, selected, position, open: new Set(Array.isArray(open) ? open : trail(latest()?.parent).map(({ id }) => id)) };
   }
   if (!item(ui.scope)) ui.scope = null;
   return ui;
 }
+function save() {
+  try { sessionStorage.setItem(ui.key, JSON.stringify({ ...ui, open: [...ui.open] })); } catch { /* lasts as long as the page */ }
+}
 function change(run) {
   run(state());
-  try { sessionStorage.setItem(ui.key, JSON.stringify({ ...ui, open: [...ui.open] })); } catch { /* lasts as long as the page */ }
+  save();
   render($("#view"));
+}
+/** On small screens the whole page scrolls, on larger ones the folder list does. */
+export function rememberPosition(view) {
+  const page = view.firstElementChild;
+  if (page?.dataset.key !== `dash-${S.data.project.id}`) return;
+  const opener = document.activeElement?.closest(".outline [data-act=ol-topic]");
+  state().position = { page: page.scrollTop, list: $(".outline", page).scrollTop, opener: opener?.dataset.id };
+  save();
+}
+/** Only an explicit return hands focus back to the folder. Switching tabs keeps it in the tab strip. */
+export async function backToDashboard() {
+  const opener = state().position?.opener;
+  await go("dashboard");
+  if (opener && document.activeElement === document.body) $(`.outline [data-act=ol-topic][data-id="${Number(opener)}"]`)?.focus();
 }
 /** The topic a new entry goes to: the folder chosen last. */
 export const dashboardTopic = () => (S.data ? item(state().selected)?.id : undefined);
@@ -139,6 +156,12 @@ export function render(view) {
   highlight(view);
   Object.assign($(".dash", view), HANDLERS);
   bindTodos($(".td-browser", view));
+  if (ui.position) {
+    $(".dash", view).scrollTop = ui.position.page;
+    $(".outline", view).scrollTop = ui.position.list;
+    ui.position = undefined;
+    save();
+  }
 }
 /** Switching sheets only moves the highlight. The lists keep their focus and scroll positions. */
 export function highlight(view) {

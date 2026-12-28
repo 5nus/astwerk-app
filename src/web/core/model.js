@@ -13,10 +13,11 @@ import { guard, toast } from "./ui.js";
 /**
  * view     tree | dashboard | control | contents | compose | learn | topic, or a page: settings | integrations | trash | archive
  * focus    the topic the map stands on, lastFocus the one it returns to; cursor the entry marked there
- * topic    the topic of the views that show one branch; section the part of the control center
+ * topic    the topic of the views that show one branch; topicHome the tab the topic belongs to
+ * section  the part of the control center
  * open     the entry in the editor; trashing, restoring: polling waits for these steps
  */
-export const S = { projects: [], archive: [], trash: [], data: null, temporary: null, view: "tree", focus: null, lastFocus: null, cursor: null, topic: null, section: null, open: null, trashing: null, restoring: false };
+export const S = { projects: [], archive: [], trash: [], data: null, temporary: null, view: "tree", focus: null, lastFocus: null, cursor: null, topic: null, topicHome: "tree", section: null, open: null, trashing: null, restoring: false };
 /** What a [data-act] button does; it gets the button. Every part of the app adds its own. */
 export const ACTIONS = {};
 let show = () => {};
@@ -138,6 +139,7 @@ export const topicOptions = (selected) => html`<option value="auto" ${selected =
 const PAGE = /^#\/(settings|integrations|trash|archive)/, PLACE = /^#\/p\/(\d+)(?:\/(tree|topic|dashboard|control|contents|compose|learn))?(?:\/(\d+|[a-z]+))?/;
 /** Views of the whole project or of one topic with everything below it. */
 export const SCOPED = ["contents", "compose", "learn"];
+export const inDashboardTopic = () => S.view === "topic" && S.topicHome === "dashboard";
 
 export function route(hash = location.hash) {
   const page = PAGE.exec(hash)?.[1];
@@ -156,8 +158,14 @@ export function hashFor(view, id, project) {
 /** Goes to a view, at a topic or a section. Inside the open project nothing is fetched. */
 export function go(view = S.view, id = null, project = S.data?.project.id ?? null, replace = false) {
   const hash = hashFor(view, id, project);
-  if (location.hash !== hash) history[replace ? "replaceState" : "pushState"](null, "", hash);
-  const here = project === S.data?.project.id && (view === "control" || ((view === "tree" || SCOPED.includes(view)) && (!id || isTopic(item(id)))));
+  const sameProject = project === S.data?.project.id;
+  if (location.hash !== hash) {
+    // Keep the origin across reload and back/forward without changing shared topic links.
+    const fromDashboard = sameProject && view === "topic" && (S.view === "dashboard" || inDashboardTopic());
+    history[replace ? "replaceState" : "pushState"](fromDashboard ? { fromDashboard } : null, "", hash);
+  }
+  const here = sameProject && (view === "control" || (view === "dashboard" && inDashboardTopic()) ||
+    ((view === "tree" || SCOPED.includes(view)) && (!id || isTopic(item(id)))));
   if (!here) return sync();
   step++;
   const within = view === "tree" && S.view === "tree" && S.open === null;
@@ -227,10 +235,11 @@ export async function sync(ready) {
   if (!publicView) stored.write(LAST, project);
   reindex();
   const { view, id, section } = asked, topic = isTopic(item(id));
+  const topicHome = view === "topic" && history.state?.fromDashboard ? "dashboard" : "tree";
+  if (view === "topic" && !topic) return go(topicHome, null, project, true);
   if (id !== null && !topic) return go(SCOPED.includes(view) ? view : "tree", null, project, true);
-  if (view === "topic" && !topic) return go("tree", null, project, true);
   const focus = view === "tree" ? id : null;
-  Object.assign(S, { view, focus, section, cursor: focus ?? S.open, topic: view === "tree" ? null : id });
+  Object.assign(S, { view, focus, section, topicHome, cursor: focus ?? S.open, topic: view === "tree" ? null : id });
   if (view === "tree" || view === "topic") S.lastFocus = id;
   return render();
 }
@@ -252,7 +261,7 @@ export async function reload(busy, known) {
   setProjects(projects);
   reindex();
   if (S.lastFocus !== null && !isTopic(item(S.lastFocus))) S.lastFocus = null;
-  if ([S.focus, S.topic].some((topic) => topic !== null && !isTopic(item(topic)))) return go("tree", null, id, true);
+  if ([S.focus, S.topic].some((topic) => topic !== null && !isTopic(item(topic)))) return go(inDashboardTopic() ? "dashboard" : "tree", null, id, true);
   return render();
 }
 
@@ -334,7 +343,10 @@ export const remove = guard(async (id, basis = deletionBasis(id)) => {
   const { activeElement: active } = document;
   const { token, count } = await api("DELETE", `/api/items/${original.id}?expected_revision=${basis.revision}`, undefined, undefined, basis.generation);
   if (sameProject(basis) && affected.has(S.open)) S.open = null;
-  if (sameProject(basis) && (affected.has(S.focus) || affected.has(S.topic))) await go("tree", original.parent, S.data.project.id, true);
+  if (sameProject(basis) && (affected.has(S.focus) || affected.has(S.topic))) {
+    if (inDashboardTopic()) await go("dashboard", null, S.data.project.id, true);
+    else await go("tree", original.parent, S.data.project.id, true);
+  }
   if (sameProject(basis)) await reload();
   if (sameProject(basis) && (document.activeElement === document.body || document.activeElement === active) && !$("#dialog")?.open) {
     const next = [...document.querySelectorAll('#view [data-act="open"]')].filter(el => el.getClientRects().length);

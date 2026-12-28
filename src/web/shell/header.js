@@ -73,7 +73,7 @@ export function renderTop() {
     return;
   }
   drawPlace();
-  const on = S.view === "topic" ? "tree" : SCOPED.includes(S.view) ? "contents" : S.view;
+  const on = S.view === "topic" ? S.topicHome : SCOPED.includes(S.view) ? "contents" : S.view;
   draw($("#top-center"), html`<div class="switch" role="tablist" aria-label="${t("View")}">${VIEWS().map(([view, label, sign], k) =>
     html`<button type="button" role="tab" aria-selected="${on === view}" tabindex="${on === view ? 0 : -1}" class="${on === view && "on"}" data-act="view" data-view="${view}" aria-label="${label}" title="${label} (${k + 1})">${icon(sign, 16)}<span>${label}</span></button>`)}</div>`);
   glideMark(on);

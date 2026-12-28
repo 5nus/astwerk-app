@@ -1,7 +1,7 @@
 // The start of the interface and the frame around every view: sidebar, header,
 // the open view, and the sheets beside it. It draws them when the state
 // changes and looks after what connected AI apps change meanwhile.
-import { $, $$, ACTIONS, POLL_MS, S, SCOPED, account, allProjects, api, arrive, ask, assistantAvailable, closeMenu, connectionsAvailable, desktop, downloadFile, downloadUrl, fill, go, guard, html, isTopic, item, moves, onRender, onResume, publicView, raw, reload, remember, render, route,
+import { $, $$, ACTIONS, POLL_MS, S, SCOPED, account, allProjects, api, arrive, ask, assistantAvailable, closeMenu, connectionsAvailable, desktop, downloadFile, downloadUrl, fill, go, guard, html, inDashboardTopic, isTopic, item, moves, onRender, onResume, publicView, raw, reload, remember, render, route,
   scoped, stored, sync, t, tn, toast, togglePin, waiting } from "./core.js";
 import { archiveProject, everything, here, missing, openItem, part, showInTree, unarchiveProject } from "./parts.js";
 import { placeOnBoard, renderTop, showPlace } from "./shell/header.js";
@@ -44,11 +44,12 @@ function keepScroll(run) {
 
 let shown = null;
 onRender((change) => {
-  const loading = missing([partOf(), S.open !== null && "editor", beginning() && "start"].filter(Boolean));
+  const loading = missing([partOf(), inDashboardTopic() && "dashboard", S.open !== null && "editor", beginning() && "start"].filter(Boolean));
   // Everything is drawn as soon as its part is here, by then perhaps for another place.
   if (loading.length) return Promise.all(loading.map(part)).then(() => render(), (error) => toast(error.message, "error"));
   here.editor?.flush();
   closeMenu();
+  if (inDashboardTopic()) here.dashboard.rememberPosition(view);
   followAssistant(S.data?.project.id ?? null);
   const body = document.body, key = `${S.view}:${S.data?.project.id}:${S.topic}`, same = key === shown, turned = !shown?.startsWith(`${S.view}:`);
   body.classList.remove("side-open");
@@ -208,7 +209,7 @@ Object.assign(ACTIONS, {
     return travel(t("Loading project…"), () => go("tree", null, Number(el.dataset.id)), `${t("The project could not be loaded")}. `);
   },
   view: openView, page: openView,
-  "topic-back": () => go("tree", S.lastFocus),
+  "topic-back": () => inDashboardTopic() ? here.dashboard.backToDashboard() : go("tree", S.lastFocus),
   "open-side": () => document.body.classList.add("side-open"), "close-side": () => document.body.classList.remove("side-open"),
   "toggle-side": toggleSide, "fold-side": toggleSide,
   /** Opens an entry at the side, a topic with all its contents. */
@@ -222,6 +223,7 @@ Object.assign(ACTIONS, {
   },
   // One step out of where the board is, as zooming out would: a topic leads to the map of the project, the map or a room to the whole board.
   home: () => {
+    if (inDashboardTopic()) return ACTIONS["topic-back"]();
     const { center, room, whole } = placeOnBoard();
     return S.view !== "tree" ? go("tree") : center !== null && !room && !whole ? showInTree(null, true) : ACTIONS["board-all"]();
   },

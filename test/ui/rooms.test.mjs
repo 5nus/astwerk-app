@@ -46,6 +46,132 @@ test("dashboard links show saved addresses and links in text even below closed f
   await page.locator(".outline .ol-name", { hasText: "Ohne Webadresse" }).waitFor();
 });
 
+test("a dashboard topic returns to the same folder and filter after a subtopic and reload", async t => {
+  const { page, open, call, context } = await astwerk(t, { language: "de" });
+  const items = [{ id: 1, title: "Obst", kind: "topic", parent: null },
+    ...Array.from({ length: 60 }, (_, i) => ({ id: i + 2, kind: "topic", title: `Sorte ${i + 1}`, parent: 1 })),
+    { id: 62, title: "Ernte", kind: "topic", parent: 61 }];
+  const { id } = await call("POST", "/api/import", { format: "astwerk", version: 1, project: { name: "Garten" }, items, links: [] });
+  await open("dashboard", id);
+  await page.getByRole("tab", { name: "Quellen" }).click();
+  await page.selectOption("#dash-scope", { label: "Obst" });
+  const folder = page.locator(".outline .folder").filter({ hasText: "Sorte 60" }).locator(".ol-go");
+  await folder.focus();
+  const position = () => page.locator(".outline").evaluate(el => el.scrollTop);
+  const before = await position();
+  assert.ok(before > 0);
+  await folder.press("Enter");
+  await page.locator(".tp-head h1", { hasText: "Sorte 60" }).waitFor();
+  assert.equal(await page.locator(".switch [aria-selected=true]").getAttribute("data-view"), "dashboard");
+  await page.locator(".ct-row.sub .ct-main", { hasText: "Ernte" }).click();
+  await page.locator(".tp-head h1", { hasText: "Ernte" }).waitFor();
+  await page.reload();
+  const back = page.getByRole("button", { name: "Zurück zum Dashboard" });
+  await back.waitFor();
+  await context.setOffline(true);
+  await back.click();
+  await folder.waitFor();
+  assert.equal(new URL(page.url()).hash, `#/p/${id}/dashboard`);
+  assert.equal(await page.locator("#dash-scope option:checked").textContent(), "Obst");
+  assert.equal(await page.getByRole("tab", { name: "Quellen" }).getAttribute("aria-selected"), "true");
+  assert.equal(await position(), before);
+  assert.ok(await folder.evaluate(el => el === document.activeElement));
+});
+
+test("a dashboard topic gives Escape to the editor and menu before going back", async t => {
+  const { page, open, call, project } = await astwerk(t);
+  const add = body => call("POST", `/api/projects/${project}/items`, body);
+  const { id } = await add({ kind: "topic", title: "Apples", parent: null });
+  await add({ kind: "note", title: "Harvest", parent: id });
+  await open("dashboard");
+  const row = page.locator(`.outline [data-topic="${id}"]`);
+  await row.click({ button: "right" });
+  await page.locator("#menu [data-act=topic-open]").click();
+  await page.locator(".ct-main", { hasText: "Harvest" }).click();
+  await page.locator("#editor").waitFor();
+  await page.keyboard.press("Escape");
+  await page.locator("#editor").waitFor({ state: "hidden" });
+  await page.locator("#top-more [data-act=topic-menu]").click();
+  await page.locator("#menu").waitFor();
+  await page.keyboard.press("Escape");
+  assert.ok(await page.locator(".topic-page").isVisible());
+  await page.keyboard.press("Escape");
+  await row.waitFor();
+  for (const leave of [() => page.keyboard.press("Alt+ArrowUp"), () => page.locator("#top [data-act=home]").click()]) {
+    await row.locator(".ol-go").click();
+    await page.locator(".topic-page").waitFor();
+    await leave();
+    await row.waitFor();
+  }
+});
+
+test("the same topic URL remembers the origin of each history entry", async t => {
+  const { page, open, call, project } = await astwerk(t);
+  const { id } = await call("POST", `/api/projects/${project}/items`, { kind: "topic", title: "Apples", parent: null });
+  await open("dashboard");
+  await page.locator(`.outline .ol-go[data-id="${id}"]`).click();
+  const dashboard = page.getByRole("button", { name: "Back to dashboard" });
+  const whiteboard = page.getByRole("button", { name: "On the whiteboard" });
+  await dashboard.waitFor();
+  const url = page.url();
+  await page.locator(".switch [data-view=tree]").click();
+  await page.locator("#top .loc-step [data-act=topic-menu]").click();
+  await page.locator("#menu [data-act=topic-open]").click();
+  await whiteboard.waitFor();
+  assert.equal(page.url(), url);
+  await page.goBack();
+  await page.locator("#stage").waitFor();
+  await page.goBack();
+  await dashboard.waitFor();
+  await page.goForward();
+  await page.locator("#stage").waitFor();
+  await page.goForward();
+  await whiteboard.click();
+  await page.locator("#stage").waitFor();
+  await page.locator(".switch [data-view=tree]").press("ArrowRight");
+  await page.locator(".switch [data-view=dashboard]:focus").waitFor();
+});
+
+test("a dashboard topic stays reachable by touch and returns to the scrolled page", async t => {
+  const { page, open, call } = await astwerk(t, { phone: true, context: { viewport: { width: 320, height: 640 } } });
+  const items = Array.from({ length: 28 }, (_, i) => ({ id: i + 1, title: `Apple ${i + 1}`, kind: "topic", parent: null }));
+  const { id } = await call("POST", "/api/import", { format: "astwerk", version: 1, project: { name: "Fruit" }, items, links: [] });
+  await open("dashboard", id);
+  const last = page.locator(".outline .ol-go").last();
+  await last.evaluate(el => el.scrollIntoView({ block: "center" }));
+  const position = () => page.locator(".dash").evaluate(el => el.scrollTop);
+  const before = await position();
+  assert.ok(before > 0);
+  await last.tap();
+  const back = page.getByRole("button", { name: "Back to dashboard" });
+  assert.ok(await back.evaluate(el => el.getBoundingClientRect().right <= innerWidth));
+  await back.tap();
+  await last.waitFor();
+  assert.equal(await position(), before);
+});
+
+test("a dashboard topic deleted here or elsewhere returns to the project overview", async t => {
+  const { page, open, call, project } = await astwerk(t);
+  const root = `/api/projects/${project}`;
+  const add = title => call("POST", `${root}/items`, { kind: "topic", title, parent: null });
+  const first = await add("Plums"), second = await add("Pears");
+  await open("dashboard");
+  const button = id => page.locator(`.outline .ol-go[data-id="${id}"]`);
+  await button(first.id).click();
+  await page.locator("#top-more [data-act=topic-menu]").click();
+  await page.locator("#menu [data-act=topic-delete]").click();
+  await button(second.id).waitFor();
+  await button(first.id).waitFor({ state: "detached" });
+  await button(second.id).click();
+  await page.locator(".topic-page").waitFor();
+  const { rev } = await call("GET", `${root}/rev`);
+  await call("DELETE", `/api/items/${second.id}?expected_revision=${rev}`);
+  await page.reload();
+  await page.locator(".dash").waitFor();
+  assert.equal(new URL(page.url()).hash, `#/p/${project}/dashboard`);
+  assert.equal(await button(second.id).count(), 0);
+});
+
 test("the active dashboard row follows the editor through switches, external edits and Escape", async t => {
   const { page, open, call, project } = await astwerk(t);
   const add = title => call("POST", `/api/projects/${project}/items`, { title, kind: "note", parent: null });

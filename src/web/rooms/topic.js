@@ -1,6 +1,6 @@
 // The page of a topic: everything filed there in one list, and beside it where
 // the topic is in the map, its tasks, its links and what kinds of content it
-// holds. The way back leads to the map.
+// holds. The way back leads to the dashboard or the map that opened it.
 import { $, ACTIONS, FOLDER, S, todoSaver, ask, contentsOf, domain, downloadUrl, draw, entriesIn, excerpt, fileUrl, guard, html, hueOf, icon, inside, isImage, isTopic, item, kindIcon, kindName, linkStrip, markdown, paged, publicView, shortDate, subtree, t, tasksOfTopic, tn, topicsIn, trail, watch, withoutTitle } from "../core.js";
 import { part } from "../parts.js";
 import { NAME } from "./folders.js";
@@ -46,7 +46,9 @@ export function render(view) {
   const topic = item(S.topic), { id, title, body } = topic, all = contentsOf(id), list = all.filter(({ kind }) => kind !== "task"), below = topicsIn(id), deeper = entriesIn(id) - all.length;
   draw(view, html`<div class="topic-page" data-key="topic-${id}" style="--h:${hueOf(id)}"><header class="tp-hero"><span class="tp-folder">${FOLDER}</span><div class="tp-head"><h1>${title}</h1>
       ${body ? html`<div class="tp-desc md" data-id="${id}" ${!publicView && html`title="${t("Click to edit")}"`}>${markdown(body, inside(topic))}</div>` : html`<button type="button" class="tp-desc add" data-act="topic-describe" data-id="${id}">${t("Add description")}</button>`}</div>
-      <button type="button" class="btn tp-map" data-act="topic-back">${icon("tree", 16)} ${t("On the whiteboard")}</button></header>
+      ${S.topicHome === "dashboard"
+        ? html`<button type="button" class="btn" data-act="topic-back" title="${t("Back to dashboard")} (Esc)" aria-keyshortcuts="Escape Alt+ArrowUp">${icon("back", 16)} ${t("Back to dashboard")}</button>`
+        : html`<button type="button" class="btn tp-map" data-act="topic-back">${icon("tree", 16)} ${t("On the whiteboard")}</button>`}</header>
     <div class="tp-grid"><section class="panel tp-contents" aria-label="${t("Contents")}"><header class="panel-head"><h2>${t("Contents")} <span>${list.length}</span>${deeper > 0 && html`<small class="ct-more">${t("+ {n} in subtopics", { n: deeper })}</small>`}</h2>
         <div class="split"><button type="button" class="btn small accent" data-act="quick-note" data-parent="${id}">${icon("plus", 15)} ${t("Add content")}</button><button type="button" class="btn small accent icon-only" data-act="add-menu" data-parent="${id}" title="${t("Choose type")}" aria-label="${t("Choose type")}">${icon("down", 15)}</button></div></header>
         <div class="ct-list" data-scroll-key="topic-${id}">${below.map(topicRow)}${paged(`topic-${id}`, list, entryRow)}${!list.length && !below.length && html`<div class="ct-empty">${icon("folder", 26)}<p>${t("Nothing filed here yet.")}</p><p class="muted">${t("Write a note, add a source or drag a file here.")}</p></div>`}</div></section>

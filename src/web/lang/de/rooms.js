@@ -33,6 +33,7 @@ export default {
   "Automatic filing is on for this project.": "Das automatische Einsortieren ist für dieses Projekt aktiv.",
   "Automatic filing needs write access for AI in this project.": "Zum automatischen Einsortieren braucht die KI Schreibzugriff auf dieses Projekt.",
   "Back": "Zurück",
+  "Back to dashboard": "Zurück zum Dashboard",
   "Belongs to the topic “{title}”.": "Gehört zum Thema „{title}“.",
   "Browse previews": "Vorschau durchblättern",
   "Capture something": "Etwas erfassen",

@@ -1,7 +1,7 @@
 // Pointer, keyboard, clipboard and files for the whole window. A button with
 // [data-act] runs its action wherever it stands; what a view does with its own
 // pointers and keys stays in the view.
-import { $, $$, ACTIONS, S, SCOPED, closeMenu, glide, go, guard, isTopic, item, moves, publicView, t, toast, trail } from "../core.js";
+import { $, $$, ACTIONS, S, SCOPED, closeMenu, glide, go, guard, inDashboardTopic, isTopic, item, moves, publicView, t, toast, trail } from "../core.js";
 import { closeEditor, everything, here, part, showInTree } from "../parts.js";
 import { VIEWS } from "./header.js";
 
@@ -151,7 +151,9 @@ function escape(e) {
   if (S.open !== null && document.activeElement?.id === "ed-body" && here.editor.stopWriting()) return;
   if (S.open !== null && (!typing() || document.activeElement.closest("#editor"))) return closeEditor();
   if (classList.contains("immersive")) run("board-focus");
-  if (S.view === "tree" && S.data && !e.defaultPrevented && !e.repeat) run("leave-workspace");
+  if (!S.data || e.defaultPrevented || e.repeat) return;
+  if (S.view === "tree") run("leave-workspace");
+  else if (inDashboardTopic() && !typing()) run("topic-back");
 }
 async function find() {
   if (!S.data) return (await part("commands")).openPalette();
@@ -170,7 +172,7 @@ export function listen(toggleSide) {
     const view = /^[1-4]$/.test(key) && VIEWS()[key - 1][0], write = S.open !== null && $("#editor [data-act=file-write]");
     const command = S.data && view ? () => go(view, view === "tree" ? (S.view === "tree" ? S.focus : S.lastFocus) : view === "control" && S.view === "control" ? S.section : null)
       : S.data && up && S.view === "tree" ? () => showInTree(item(contextTopic())?.parent ?? null)
-      : S.data && up && S.view === "topic" ? () => go("tree", S.lastFocus)
+      : S.data && up && S.view === "topic" ? () => run("topic-back")
       : publicView || up ? null
       : key === "?" ? () => run("help")
       : !S.data ? null
