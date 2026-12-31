@@ -15,9 +15,13 @@ import { pdf } from "./files.mjs";
 import { chat, oauth, post, register } from "./relay-client.mjs";
 import { textsOf } from "./answers.mjs";
 
-const testDir = (t) => {
+const testDir = (t, beforeRemove) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "astwerk-web-"));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  // Stop the desktop before removing files it can still write during shutdown.
+  t.after(async () => {
+    await beforeRemove?.();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
   return dir;
 };
 async function setup(t, options = {}) {
@@ -29,9 +33,9 @@ async function setup(t, options = {}) {
   return { base, client, start, status, flow: oauth(base, client) };
 }
 async function desktop(t, base, name, write, root = process.cwd()) {
-  const data = testDir(t);
-  let app = await startInstance(root, { data, relay: base });
-  t.after(() => app.stop());
+  let app;
+  const data = testDir(t, () => app?.stop());
+  app = await startInstance(root, { data, relay: base });
   const ok = async (method, url, body) => {
     const result = await app.call(method, "/api" + url, body);
     assert.equal(result.status, 200, JSON.stringify(result.body).slice(0, 200));
@@ -362,14 +366,14 @@ test("N13: a copied desktop cannot poll or revoke the original browser connectio
   const original = await desktop(t, base, "Original", true);
   const { access_token } = await oauth(base, client).authorize((await original.pair()).code);
   await original.until("connected");
-  const data = testDir(t), incomplete = testDir(t);
+  let copy;
+  const data = testDir(t, () => copy?.stop()), incomplete = testDir(t);
   openWorkspace(data).close();
   for (const dir of [incomplete, data])
     fs.cpSync(path.join(original.data, "verbindungen"), path.join(dir, "verbindungen"), { recursive: true });
   assert.throws(() => openWorkspace(incomplete).close(), e => e.status === 409 && e.details?.recovery === "backup");
   assert.equal(fs.existsSync(path.join(incomplete, "astwerk.db")), false);
-  const copy = await startInstance(process.cwd(), { data, relay: base });
-  t.after(() => copy.stop());
+  copy = await startInstance(process.cwd(), { data, relay: base });
   assert.equal((await copy.call("GET", "/api/connect")).body.browser.status, "inactive");
   assert.equal((await copy.call("DELETE", "/api/connect/grants/chatgpt-web")).status, 200);
   assert.equal((await (await chat(t, base, access_token)).list())[0].name, "Original");
@@ -381,10 +385,10 @@ test("N13: all 24 writes reach only the original after copying a closed test wor
   const { access_token } = await oauth(base, client).authorize((await original.pair()).code);
   await original.until("connected");
   await original.stop();
-  const data = testDir(t);
+  let copy;
+  const data = testDir(t, () => copy?.stop());
   fs.cpSync(original.data, data, { recursive: true });
-  const copy = await startInstance(process.cwd(), { data, relay: base });
-  t.after(() => copy.stop());
+  copy = await startInstance(process.cwd(), { data, relay: base });
   await original.restart();
   await original.until("connected");
   assert.equal((await copy.call("GET", "/api/connect")).body.browser.status, "inactive");

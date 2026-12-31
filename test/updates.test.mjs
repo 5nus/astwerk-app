@@ -8,6 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { compareVersions, installers, platformOf } from "../src/shared/release.mjs";
+import { writeConnectionFile } from "../src/server/connections.mjs";
 import { packageCatalog, publishSkills } from "../src/server/skill-update.mjs";
 import { BUNDLED_SKILLS, loadBundledSkill, skillCatalog } from "../src/server/skills.mjs";
 import { signedBytes, updater } from "../src/server/updates.mjs";
@@ -495,10 +496,12 @@ test("an older packaged process accepts a complete signed skill update only afte
   assert.ok(!fs.existsSync(file));
   setup("1.1.0");
   const valid = fs.readFileSync(file), bundle = JSON.parse(valid);
+  // Use the installer’s atomic replacement. In-place writes of equal length can share a timestamp on Windows.
+  const replace = bytes => writeConnectionFile(db, "skills.bundle", bytes);
   bundle.files.astwerk = Buffer.from("unsigned text").toString("base64");
   fs.writeFileSync(file, JSON.stringify(bundle));
   assert.equal(skills(), first);
-  fs.writeFileSync(file, valid);
+  replace(valid);
   const updated = skills();
   assert.notEqual(updated, first);
   assert.equal(updated.instructions, first.instructions);
@@ -506,11 +509,11 @@ test("an older packaged process accepts a complete signed skill update only afte
   newer.files.astwerk = bytes.toString("base64");
   const next = { ...release, version: "1.2.0", skillDigests: { ...skillDigests, astwerk: "sha256:" + createHash("sha256").update(bytes).digest("hex") } };
   newer.manifest = signed(next, ["a", foreign]);
-  fs.writeFileSync(file, JSON.stringify(newer));
+  replace(JSON.stringify(newer));
   assert.equal(skills(), updated);
   newer.manifest = signed(next);
-  fs.writeFileSync(file, JSON.stringify(newer));
+  replace(JSON.stringify(newer));
   assert.match(skills().instructions, /New installation/);
-  fs.writeFileSync(file, valid);
+  replace(valid);
   assert.match(skills().instructions, /New installation/);
 });
