@@ -71,6 +71,12 @@ Use quotation marks to match whole words in order. For example, `"red light"` fi
 
 When an MCP search has more results, pass `next_offset` as `offset` and `revision` as `expected_revision` on the next call. If the project has changed, start again with the first page. Omitting the revision always searches the current project state.
 
+## Annotate a PDF
+
+Select text in a PDF to highlight it or add a comment. For a diagram or a scanned page, open **Annotations** and choose **Highlight area**. You can also comment on a whole page.
+
+Click a highlight to edit its color or comment. Choose the crossed-out swatch to hide the highlight and keep the note. **Delete passage** removes the annotation and its entry. To restore it, select **Undo** in the message that appears after deletion. Astwerk leaves the PDF itself unchanged.
+
 ## Find links and tasks
 
 On the dashboard, **Links** lists web addresses from sources and entry text, including entries inside closed folders. Choose a main topic to narrow the list. Select the title to read the entry or the address to open the website.

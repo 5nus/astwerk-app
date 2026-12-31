@@ -150,3 +150,144 @@ test("F10/F11: partial Word and Excel previews show the limitation", async t => 
   await show(doc);
   await viewer.getByText("Some content is only available in the original file.").waitFor();
 });
+
+test("highlight, edit, hide, delete and restore PDF annotations without changing the source", async t => {
+  const { page, open, add, show, viewer, call, items } = await desk(t, { language: "de" });
+  const file = await add("pdf", pdf(["Licht und Schatten im Licht"]));
+  await open("dashboard");
+  await show(file);
+  const first = viewer.locator('.vw-page[data-page="1"]'), mark = first.locator(".vw-note-mark");
+  const shot = async name => {
+    if (process.env.ASTWERK_SHOT) await page.screenshot({ path: `${process.env.ASTWERK_SHOT}/${name}.png` });
+  };
+  await first.locator(".vw-text span").first().evaluate(span => {
+    const start = span.textContent.lastIndexOf("Licht");
+    getSelection().setBaseAndExtent(span.firstChild, start, span.firstChild, start + 5);
+  });
+  const gold = first.locator(".vw-palette [data-ink=gold]");
+  await gold.waitFor();
+  await shot("palette");
+  await gold.click();
+  await first.locator(".vw-note-mark[data-ink=gold]").waitFor();
+  const run = await first.locator(".vw-text span").first().boundingBox(), spot = await mark.boundingBox();
+  assert.ok(spot.x > run.x + run.width / 2, "the second occurrence was highlighted");
+  await page.mouse.click(spot.x + spot.width / 2, spot.y + spot.height / 2);
+  const dialog = page.locator("#dialog"), confirm = dialog.locator('[value="go"]');
+  await dialog.locator("#ps-comment").fill("Genauer prüfen");
+  const trash = dialog.locator("[data-delete-passage]");
+  await dialog.locator('input[value="rose"]').check();
+  await trash.click();
+  const remove = dialog.locator("button.danger-solid");
+  await remove.waitFor();
+  assert.match(await dialog.innerText(), /Die PDF bleibt unverändert/);
+  await dialog.locator('[value="cancel"]').click();
+  assert.equal(await dialog.locator("#ps-comment").inputValue(), "Genauer prüfen");
+  assert.ok(await dialog.locator('input[value="rose"]').isChecked());
+  await trash.click();
+  await remove.click();
+  await mark.waitFor({ state: "detached" });
+  await page.locator("#toast button").click();
+  await first.locator(".vw-note-mark[data-ink=gold]").waitFor();
+  const restored = await mark.boundingBox();
+  await page.mouse.click(restored.x + restored.width / 2, restored.y + restored.height / 2);
+  await dialog.locator("#ps-comment").fill("Genauer prüfen");
+  await dialog.locator('input[value="rose"]').check();
+  await shot("dialog");
+  await confirm.click();
+  await first.locator(".vw-note-mark[data-ink=rose]").waitFor();
+  assert.equal(await mark.count(), 1);
+  await viewer.locator("[data-vw=notes]").click();
+  await viewer.locator(".vw-passage-jump", { hasText: "Genauer prüfen" }).waitFor();
+  await shot("notes");
+  await viewer.locator("[data-vw=note-edit]").click();
+  assert.equal(await dialog.locator("#ps-comment").inputValue(), "Genauer prüfen");
+  await dialog.locator('input[value="none"]').check();
+  await confirm.click();
+  await mark.waitFor({ state: "detached" });
+  await viewer.locator("[data-vw=note-area]").click();
+  await viewer.locator(".vw-area-hint").waitFor();
+  const sheet = await first.boundingBox(), x = sheet.x + sheet.width * .15, y = sheet.y + sheet.height * .21;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + sheet.width * .25, y + sheet.height * .05, { steps: 6 });
+  await page.mouse.up();
+  await dialog.locator("#ps-comment").fill("Skizze");
+  await dialog.locator('input[value="sky"]').check();
+  await confirm.click();
+  await first.locator(".vw-note-mark[data-ink=sky]").waitFor();
+  const area = await mark.boundingBox();
+  assert.ok(Math.abs(area.width / sheet.width - .25) < .01);
+  await viewer.locator("[data-vw=in]").click();
+  assert.ok(Math.abs((await mark.boundingBox()).width / (await first.boundingBox()).width - .25) < .01);
+  await viewer.locator("[data-vw=notes]").click();
+  await viewer.locator("[data-vw=note-page]").click();
+  await dialog.locator("#ps-comment").fill("Seitenkommentar");
+  await confirm.click();
+  await viewer.locator(".vw-passage-jump", { hasText: "Seitenkommentar" }).waitFor();
+  assert.equal(await viewer.locator(".vw-passage-jump").count(), 3);
+  await page.reload();
+  await page.locator(".dash").waitFor();
+  await show(file);
+  await first.locator(".vw-note-mark[data-ink=sky]").waitFor();
+  await viewer.locator("[data-vw=notes]").click();
+  await viewer.locator(".vw-passage-jump", { hasText: "Genauer prüfen" }).waitFor();
+  assert.equal(await mark.count(), 1);
+
+  const readNotes = items;
+  const sketch = viewer.locator(".vw-passages li", { hasText: "Skizze" });
+  await sketch.locator("[data-vw=note-delete]").click();
+  await remove.click();
+  await sketch.waitFor({ state: "detached" });
+  await mark.waitFor({ state: "detached" });
+  assert.equal(await viewer.locator(".vw-passage-jump").count(), 2);
+  const remaining = await readNotes();
+  assert.ok(!remaining.some(entry => entry.title === "Skizze"));
+  assert.equal(remaining.find(entry => entry.id === file.id).file, file.file);
+  await page.locator("#toast button").click();
+  await first.locator(".vw-note-mark[data-ink=sky]").waitFor();
+  await sketch.waitFor();
+
+  // A concurrent edit must not be overwritten. Keep the comment available to copy.
+  const note = (await readNotes()).find(entry => entry.title === "Skizze");
+  await sketch.locator(".vw-edit-note").click();
+  await dialog.locator("#ps-comment").fill("Meine Änderung");
+  await call("PATCH", `/api/items/${note.id}`, { body: "Neue Fassung", expected_revision: note.item_revision });
+  await confirm.click();
+  await dialog.locator('[role="alert"]').waitFor();
+  assert.equal(await dialog.locator("#ps-comment").inputValue(), "Meine Änderung");
+  assert.equal((await readNotes()).find(entry => entry.id === note.id).body, "Neue Fassung");
+
+  // The reader must not delete an entire entry that includes other material.
+  const other = (await readNotes()).find(entry => entry.title === "Seitenkommentar");
+  await call("PATCH", `/api/items/${other.id}`, { body: other.body + "\n\nEigener Abschnitt", expected_revision: other.item_revision });
+  await dialog.locator('[value="cancel"]').click();
+  await page.reload();
+  await page.locator(".dash").first().waitFor();
+  await show(file);
+  await viewer.locator("[data-vw=notes]").click();
+  const mixed = viewer.locator(".vw-passages li", { hasText: "Seitenkommentar" });
+  await mixed.waitFor();
+  assert.equal(await mixed.locator("[data-vw=note-delete]").count(), 0);
+});
+
+test("the annotations list reveals a region on a distant scanned page after loading it", async t => {
+  const { page, open, add, show, viewer, call, project } = await desk(t);
+  const report = await add("pdf", pdf(Array(12).fill("")));
+  await call("POST", `/api/projects/${project}/items`, {
+    title: "Legend", kind: "note", parent: null,
+    body: `Legend\n\n[work.pdf, S. 10](astwerk:pdf/${report.file}#page=10 "mark:sky:box1000,8800,1500,500")`,
+  });
+  await open("dashboard");
+  await show(report);
+  await viewer.locator(".vw-page.loaded").first().waitFor();
+  await viewer.locator("[data-vw=notes]").click();
+  const region = viewer.locator('[data-page="10"] .vw-note-mark');
+  assert.equal(await region.count(), 0);
+  await viewer.locator(".vw-passage-jump").click();
+  await region.waitFor();
+  await page.waitForFunction(() => {
+    const view = document.querySelector("#editor .vw-body").getBoundingClientRect();
+    const rect = document.querySelector('#editor [data-page="10"] .vw-note-mark')?.getBoundingClientRect();
+    return rect?.top >= view.top && rect.bottom <= view.bottom;
+  });
+});

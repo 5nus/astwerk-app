@@ -3,6 +3,8 @@
 // until a model has passed a test, projects are picked and reading is allowed.
 import { $, $$, S, allProjects, api, ask, draw, formatDate, guard, html, loading, msg, onResume, openDialog, serverText, t, toast, user } from "../core.js";
 
+import { checksPanel, mountAssistantChecks } from "./assistant-checks.js";
+
 const API = "/api/assistant", MODES = { chatbot: "Chatbot", agent: "Agent" };
 /** `app` answers through a subscription, a service with `keys` asks for one from there. */
 const PROVIDERS = {
@@ -16,10 +18,10 @@ const PROVIDERS = {
 const when = (at) => formatDate(at, { dateStyle: "medium", timeStyle: "short" }), seen = (at) => t("Last looked at on {time}", { time: when(at) });
 const disclosure = (summary, id) => html`<details class="assistant-scope" id="${id}-detail">
   <summary title="${t("What goes to the AI")}" aria-describedby="${id}">${summary}</summary>
-  <p id="${id}">${t("The model gets titles and texts of entries, the vision, active working rules, links, to-do folders, recent changes and earlier margin notes, and the text of up to two new or changed files. It never gets the scratchpad or other projects.")}</p></details>`;
+  <p id="${id}">${t("The model gets current excerpts of entries, the vision, confirmed working rules, links, to-do folders and text from up to two new or changed files. In agent mode it can also look up entries and their files in this project. Previous notes stay local. The scratchpad and other projects are excluded.")}</p></details>`;
 
 /** The section on the page, what is saved, the choice as it stands there, what its provider offers, the choice that passed a test, and what goes on or went wrong. */
-let card = null, saved = null, choice = null, offer = null, tested = null, news = null;
+let recheck, card = null, saved = null, choice = null, offer = null, tested = null, news = null;
 const known = () => !!offer?.models.includes(choice.model), testedAt = () => tested && ["provider", "model", "mode"].every((key) => tested[key] === choice[key]) && tested.at;
 const projects = () => allProjects().filter(({ archived }) => !archived), picked = () => projects().filter(({ id, aiAccess }) => aiAccess !== "none" && choice.projects.includes(id)).map(({ id }) => id);
 
@@ -59,6 +61,7 @@ function options() {
     <div class="row-btns">${own.keys && !locked && [button("data-key", t(connected ? "Replace key" : "Connect API key")), (connected || error) && button("data-forget", t("Remove key"))]}${button("data-refresh", t("Reload models"))}</div>
     ${problem && html`<p class="assistant-error" data-catalog-error>${problem}</p>`}
     <fieldset class="grant-projects"><legend>${t("Projects it may look at")}</legend>${projects().length ? projects().map(projectRow) : note(t("Create a project first."))}</fieldset>
+    ${check("ideas", choice.ideas, t("Also suggest improvements supported by the project"))}
     ${check("read", read, t("Allow the model to read the chosen projects"), html`aria-describedby="read-scope"`)}
     ${disclosure(t("By default, the assistant only leaves margin notes. You can separately allow automatic filing and task creation under “Organize tasks” in each project’s to-do list."), "read-scope")}
     <div class="row-btns">${button(html`name="test" ${(!known() || !read) && "disabled"}`, t("Test connection"))}<span class="set-note" data-test-result>${at ? t("Tested on {time}", { time: when(at) }) : t("The test sends no project content.")}</span></div></div>`;
@@ -85,8 +88,8 @@ function setup() {
       <p role="status" class="${news?.busy ? "set-note" : "assistant-error"}">${news?.text}</p></fieldset></form>`;
 }
 export const assistantCard = () => html`<section class="set-card" data-key="assistant" data-section="assistant"><h2>${t("Project assistant on the board")}</h2>
-  <p class="set-lead">${t("When you open a project, a model of your choice looks at what has changed. If it notices something worth saying, it leaves a handwritten note in the margin of the mind map.")}</p>
-  <div class="assistant-setup" aria-live="polite">${setup()}</div></section>`;
+  <p class="set-lead">${t("The assistant checks changes when you open a project. It stays quiet unless it can point to a specific problem and suggest a next step. Open the pen to see the note and its sources.")}</p>
+  <div class="assistant-setup" aria-live="polite">${setup()}</div>${checksPanel()}</section>`;
 const show = () => draw($(".assistant-setup", card), setup());
 
 // ── What it does ────────────────────────────────────────────
@@ -129,8 +132,8 @@ const look = (after) => run(after === "key" ? t("Enter the key in the system dia
 /** Nobody is asked for models before the assistant is meant to be on. */
 const ready = () => (choice.enabled && !offer ? look() : show());
 function keep(answer) {
-  const { enabled, provider = "ollama", mode, model, read, projects: ids, testedAt: at } = saved = answer;
-  choice = { enabled, provider, mode, model, read, projects: ids };
+  const { enabled, provider = "ollama", mode, model, read, ideas = false, projects: ids, testedAt: at } = saved = answer;
+  choice = { enabled, provider, mode, model, read, ideas, projects: ids };
   tested = at && { ...choice, at };
   if (answer.models) take(answer);
 }
@@ -143,6 +146,7 @@ async function load() {
 }
 const save = () => run(t("Saving …"), () => api("PUT", API, { ...choice, projects: picked() }), reply => {
   keep(reply);
+  recheck?.();
   toast(saved.enabled ? t("Project assistant saved") : t("Project assistant switched off"));
 });
 const test = () => {
@@ -190,6 +194,7 @@ function chosen({ target: { name, type, value, checked } }) {
 export function mountAssistant(section) {
   if (section === card) return;
   card = section;
+  recheck = mountAssistantChecks(section);
   section.onchange = chosen;
   section.onsubmit = (e) => { e.preventDefault(); save(); };
   section.onclick = ({ target }) => { const el = target.closest("button"); if (el) PRESS[el.name || Object.keys(el.dataset)[0]]?.(el); };
@@ -215,7 +220,7 @@ const answer = guard(async ({ id, provider, project, projects: open, model, mode
     $("#dialog .actions").insertAdjacentHTML("beforebegin", loading(t("Astwerk tests the connection …")));
     try { await send({ allow: true, project: Number($("#assistant-project").value), generation }); } finally { $("#dialog .loading")?.remove(); }
     toast(t("Project assistant switched on. It looks at the project the next time you open it."));
-    if (card?.isConnected) load();
+    if (card?.isConnected) { recheck?.(); load(); }
   });
   if (said === "go") return;
   await send({ allow: false });

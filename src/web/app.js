@@ -62,6 +62,7 @@ onRender((change) => {
   if (!publicView && S.data && reading !== null) remember(reading);
   if (!publicView) renderSide();
   renderTop();
+  here.ink?.showInkHeader();
   drawField();
   if (S.view !== "tree" || !S.data) here.board?.leave();
   here.editor?.render();
@@ -85,32 +86,41 @@ onRender((change) => {
 
 // The assistant looks for margin notes when a project is opened. Filing
 // has its own explicit permission and runs independently of the open view.
-let followed = null;
+let followed = null, generation, followedRevision, opening = 0;
 async function followAssistant(project) {
-  if (!assistantAvailable || followed === project) return;
+  if (!assistantAvailable) return;
+  const revision = S.data?.project.rev;
+  if (followed === project && generation === S.data?.generation) {
+    if (revision !== followedRevision) here.ink?.refreshInk(busy);
+    followedRevision = revision;
+    return;
+  }
   followed = project;
-  here.ink?.setInk(project, []);
-  if (project === null) return;
-  const url = `/api/assistant/${project}`, still = () => followed === project;
+  generation = S.data?.generation;
+  followedRevision = revision;
+  const ticket = ++opening, still = () => ticket === opening && S.data?.project.id === project && S.data.generation === generation;
+  if (project === null) return here.ink?.setInk(null);
+  const url = `/api/assistant/${project}`;
   try {
+    const ink = here.ink ?? await part("ink");
+    if (!still()) return;
+    ink.setInk(project);
+    const saved = ink.beginInkUpdate();
     let state = await api("GET", url);
     if (!still()) return;
-    // Empty projects outside the map need none of the camera modules.
-    async function showNotes() {
-      if (!here.ink && !state.annotations?.length) return;
-      const ink = here.ink ?? await part("ink");
-      if (still()) ink.setInk(project, state.annotations, state.newId);
-    }
-    await showNotes();
-    if (!still()) return;
+    saved(state);
     if (!state.enabled || !state.pending) return;
+    const analyzed = ink.beginInkUpdate();
     // Another window may have asked first.
-    if (!state.running) state = await api("POST", `${url}/analyze`, {}).catch((error) => { if (error.status === 429) return api("GET", url); throw error; });
+    if (!state.running) state = await api("POST", `${url}/analyze`, {}).catch((error) => { if (error.status === 429 && still()) return api("GET", url); throw error; });
     while (still() && state.running) {
       await new Promise((done) => setTimeout(done, 1800));
+      if (!still()) return;
       state = await api("GET", url);
     }
-    if (still()) await showNotes();
+    // A held pen, menu or dialog can finish first. The ordinary poll
+    // picks up the new list without starting another analysis.
+    if (still() && !busy()) analyzed(state);
   } catch { /* the settings of the assistant show its last error */ }
 }
 
@@ -123,8 +133,9 @@ async function poll() {
   polling = new AbortController();
   const { signal } = polling;
   try {
-    const { rev, temporaryRevision, workspaceRevision, filing } = await api("GET", `/api/projects/${id}/rev`, undefined, signal);
+    const { rev, temporaryRevision, workspaceRevision, filing, inkRevision } = await api("GET", `/api/projects/${id}/rev`, undefined, signal);
     if (signal.aborted || busy() || !open()) return;
+    if (assistantAvailable && inkRevision !== undefined) here.ink?.refreshInk(busy, inkRevision);
     if (rev !== S.data.project.rev || temporaryRevision !== S.temporary?.revision) await reload(busy);
     if (filing && assistantAvailable && open() && !busy()) {
       const key = scoped(`astwerk:filing:${id}`);

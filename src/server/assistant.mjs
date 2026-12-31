@@ -115,8 +115,8 @@ function shortened(view) {
  * tools: how to write is the one part of the standard it can use, without the
  * defaults the person's own rules replace.
  */
-export function assistantPacket(db, id, state, { standard = false }) {
-  const { prompt, skills: chosen = [] } = state.assistant ?? {}, { core, skills } = skillCatalog(), told = ({ name, body }) => ({ name, text: body.slice(0, SKILL_TEXT) });
+export function assistantPacket(db, id, state, { standard = false, catalogOf = skillCatalog }) {
+  const { prompt, skills: chosen = [] } = state.assistant ?? {}, { core, skills } = catalogOf({ refreshExternal: true }), told = ({ name, body }) => ({ name, text: body.slice(0, SKILL_TEXT) });
   const rules = rulesOf(db, id).body, selected = skills.filter(({ name }) => chosen.includes(name));
   const replaced = overrides([rules, prompt, ...selected.filter(({ origin }) => origin === "external").map((skill) => told(skill).text)].join("\n"));
   const effective = (skill) => told(adapted(skill, replaced)), guides = selected.map(effective);

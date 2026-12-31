@@ -56,6 +56,7 @@ for (const id of ["chatgpt", "claude-desktop"]) test(`${id} from the project to 
     assert.ok((await ask("list_projects")).some(project => project.name === "Garden"));
   }
   await panel.locator(".test-result.ok", { hasText: "tools" }).waitFor();
+  await panel.locator(".skill-status", { hasText: "astwerk-writing" }).waitFor();
   const elapsed = Math.round(performance.now() - start), clicks = await page.evaluate(() => window.clicks);
   t.diagnostic(`${id} · Astwerk only · ${clicks} clicks · ${elapsed} ms · external app simulated`);
   assert.equal(clicks, 4);

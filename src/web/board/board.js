@@ -11,7 +11,7 @@ import { arranging, bindGrips, keepTodo, savedTodo, stopArranging } from "./arra
 import { LEAST, mountCamera, rememberView, session } from "./camera.js";
 import { indexHierarchy, layout } from "./geometry.js";
 import { bindGestures } from "./gestures.js";
-import { mountInk } from "./ink.js";
+import { mountInk, relinkInk, rememberInkFocus, showBoardInk } from "./ink.js";
 import { bindLight, changes, pulse } from "./living.js";
 import { bindMoves } from "./moves.js";
 import { fullSizes, mapMarkup, pages } from "./nodes.js";
@@ -89,6 +89,7 @@ export function render(view) {
   // followed by a move to the editor, search or pager. A turn alone never replaces the anchor.
   const keeping = same && !to && center === board.map.center && (!changed || (id === null && !item(board.id)));
   const key = keeping && $(".board-key:focus-visible", board.stage), held = key ? idOf(key) : undefined;
+  const restoreInkFocus = keeping && rememberInkFocus(board.stage);
   // Search can skip the parent's page entirely. Find the topic we are leaving before laying it out.
   const returning = same && id === center && center !== board.map.center && board.map.cards[0].parent === center;
   const mark = to?.mark ?? (returning ? board.map.center : !changed ? board.mark : null);
@@ -141,26 +142,30 @@ export function render(view) {
     else if (S.open === id && map.points.get(id)?.leaf) camera.beside(id, same);
     else camera.reveal(id, true, same);
   }
+  relinkInk();
   // It outlasts saving, and going from one entry of the map to the next.
   if (back && editing) state.editorReturn = back;
   if (to?.keyboard && !to.tasks && mark) focusOn(mark);
   else if (key && (document.activeElement === stage || document.activeElement === document.body)) {
     focusOn(map.points.has(held) ? held : center);
-  }
+  } else if (restoreInkFocus) restoreInkFocus();
 }
 
 /** Draws the map as it is now. What others have put on it stays. Says whether anything was different. */
 function drawMap(arrives) {
   const { stage, map } = board, world = $("#world", stage), centre = $(".map-area", world), [door, grips] = frame(map.areas[0], { label: t("Mind map"), sign: "tree" }, arranging);
   draw(centre, html`${door}${grips}<div class="map-content"></div>`);
-  const content = $(".map-content", centre), near = $$(".near", content), notes = $$(":scope > :is(.ink-layer, .margin-notes)", content);
+  const content = $(".map-content", centre), near = $$(".near", content);
   fullSizes(world, map);
-  if (!draw(content, mapMarkup(map, arrives))) return false;
-  content.append(...notes);
+  if (!draw(content, mapMarkup(map, arrives))) {
+    // A changed source can lie behind an unchanged folded card.
+    mountInk({ stage, map, data: board.data }, false);
+    return false;
+  }
   for (const el of near) if (el.isConnected) el.classList.add("near");
   if (world.dataset.level === "detail") hydrate(content);
   loadThumbnails(stage);
-  mountInk({ stage, map });
+  mountInk({ stage, map, data: board.data });
   return true;
 }
 /** Something that floats above the canvas for as long as it has something to say. */
@@ -300,6 +305,7 @@ function dress(now = board.shown, before = now) {
   nav?.style.setProperty("--completion", areaOf("todo")?.progress ?? 0);
   if (!room) delete stage.dataset.room;
   else if (stage.dataset.room !== room) stage.dataset.room = room;
+  showBoardInk(stage);
   for (const area of $$(".area", stage)) {
     const { zone } = area.dataset, open = zone === reading;
     area.inert = !!room && zone !== room;

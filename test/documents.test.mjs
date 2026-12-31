@@ -12,7 +12,7 @@ import { cacheFile, prune, readCached, writeCached } from "../src/server/cache.m
 import { limiter, once } from "../src/server/limiter.mjs";
 import { sizeOf } from "../src/server/pictures.mjs";
 import { readFile } from "../src/server/reader.mjs";
-import { findQuote, passageBody, passagesOf, positioned } from "../src/shared/quote.js";
+import { findQuote, passageBody, passagesOf, positioned, locate } from "../src/shared/quote.js";
 import { startInstance } from "../tools/instance.mjs";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
@@ -365,4 +365,18 @@ test("work waits in line up to a limit, one place for each account, and equal re
   assert.equal(await run(async () => "danach"), "danach");
   let made = 0;
   assert.deepEqual([...await Promise.all([once("x", () => ++made), once("x", () => ++made)]), await once("x", () => ++made)], [1, 1, 2]);
+});
+
+test("PDF annotation links keep repeated words and page-relative rectangles across Markdown", () => {
+  const sha = "a".repeat(64), label = "Foto [1].pdf", page = 1;
+  const text = passageBody({ sha, label, page, quote: "light", at: 11, color: "sky" });
+  const area = passageBody({ sha, label, page, rect: [500, 300, 2400, 900], color: "rose", comment: "Top left" });
+  const [word, region] = passagesOf(text + "\n\n" + area);
+  assert.equal(word.color, "sky");
+  assert.deepEqual(locate("light then light", word), [11, 16]);
+  assert.deepEqual(locate("light alone", word), [0, 5]);
+  assert.deepEqual(region.rect, [500, 300, 2400, 900]);
+  assert.equal(region.comment, "Top left");
+  assert.equal(region.color, "rose");
+  assert.equal(passagesOf(area.replace("2400", "9999"))[0].rect, undefined);
 });

@@ -12,12 +12,13 @@ import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual, promisify } from "node:util";
 import { inside } from "./archive-paths.mjs";
 import { allowTools, codexSettings } from "./codex-settings.mjs";
-import { WEB, checkRemoval, forgetStart, grants, prepareGrant, publishFile, readExtension, revoke, writeConnectionFile } from "./connections.mjs";
+import { WEB, checkRemoval, forgetStart, grants, prepareGrant, publishFile, readExtension, revoke, sentSkills, writeConnectionFile } from "./connections.mjs";
 import { UserError } from "./errors.mjs";
 import { parseSettings } from "./json.mjs";
 import { launch, openAs } from "./open.mjs";
 import { appLabel } from "../shared/vocabulary.mjs";
 import { isObject } from "./values.mjs";
+import { deliveryStatus, skillCatalog, skillsOn } from "./skills.mjs";
 import { VERSION } from "./version.mjs";
 import { zipEntries, zipRead, zipWrite } from "./zip.mjs";
 import { isVersion } from "../shared/release.mjs";
@@ -736,9 +737,20 @@ export function connector(db, context) {
     const { name = grant.app, vendor } = appsOf(context.options).find(({ id }) => id === grant.app) ?? {};
     return { ...grant, name, vendor };
   };
+  function withSkills() {
+    const allowed = grants(db).map(describe);
+    if (!skillsOn() || !allowed.length) return allowed;
+    let installed;
+    try { installed = skillCatalog(); } catch { /* Installation problems have their own diagnostic. */ }
+    return allowed.map(grant => {
+      const visible = installed?.allowed(grant);
+      const skills = deliveryStatus(sentSkills(db, grant.app), visible).filter(s => !visible || visible.some(skill => skill.name === s.name));
+      return { ...grant, skills };
+    });
+  }
   const state = () => ({
     generation: db.generation(), publicUrl: null, ...browser?.state(), webSeen: null, requests: [], web: [], sandbox: context.sandbox ?? null,
-    apps: appStatus(db, context, !!preparing), grants: grants(db).map(describe),
+    apps: appStatus(db, context, !!preparing), grants: withSkills(),
     clients: db.all("SELECT name, first_seen AS firstSeen, last_seen AS lastSeen, calls FROM clients ORDER BY last_seen DESC"),
     start: passing(context.start, context.options?.platform) ? null : { command: context.start.command, args: context.start.args, env: context.start.env ?? {} },
   });

@@ -31,6 +31,19 @@ const SAYS = {
   en: { open: "This is a proposal and has not been decided yet.", active: "This is still being discussed and has not been decided.", done: "This has been decided.", confirmed: "This is certain.", uncertain: "This is still uncertain.",
     outdated: "This no longer holds.", instead: (other) => `This no longer holds. ${other} applies instead.`, against: (other) => `This contradicts ${other}.`, called: (title) => `“${title}”`, field: "Note" },
 };
+// A converted entry retains its status as a sentence at the start of
+// the note. Only an explicit opening statement can qualify the rest.
+// Do not treat quoted decisions elsewhere in a document as binding.
+export function statedPosition({ kind, body }) {
+  if (kind !== "note") return;
+  for (const language of Object.values(SAYS)) {
+    const begins = phrase => body === phrase || body.startsWith(phrase + "\n\n");
+    if (begins(language.uncertain) || begins(language.done + " " + language.uncertain)) return "uncertain";
+    if (begins(language.outdated) || body.startsWith(language.outdated + " ")) return "outdated";
+    if (begins(language.done) || begins(language.done + " " + language.confirmed)) return "done";
+  }
+}
+
 /** How long a text may get here. References in it can grow with the numbers an import gives. */
 const ROOM = 1_000_000 - 1_000;
 

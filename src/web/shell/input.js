@@ -8,7 +8,7 @@ import { VIEWS } from "./header.js";
 // Firefox names a field of a closed dialog as active until the next frame.
 export const typing = () => $("#dialog").open || !!document.activeElement?.matches(":is(input:not([type=checkbox]), textarea, select):not(dialog:not([open]) *)");
 /** Somebody is writing, dragging or choosing: nothing on the page changes by itself. */
-export const busy = () => typing() || !$("#menu").hidden || !!$(".panning,.moving,.sprouting,.dropping,.project-dragging,.ol-row.dragging");
+export const busy = () => typing() || !$("#menu").hidden || !!$(".panning,.moving,.sprouting,.dropping,.project-dragging,.ol-row.dragging,.ink-pin.dragging");
 
 /** Where something new belongs: the topic somebody is in, null for the project level, "auto" if only its text can tell. */
 export function contextTopic() {

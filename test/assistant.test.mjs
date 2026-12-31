@@ -10,8 +10,8 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { createServer } from "../src/server/http.mjs";
 import { openWorkspace } from "../src/server/workspace.mjs";
 import { startInstance } from "../tools/instance.mjs";
-import { note } from "./ai-program.mjs";
-import { assistant, only, ROOT, until } from "./assistant-fixture.mjs";
+import { finding, note } from "./ai-program.mjs";
+import { assistant, messages, only, ROOT, until } from "./assistant-fixture.mjs";
 
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 
@@ -55,10 +55,10 @@ test("The assistant is off until model, test, projects and reading are chosen", 
 
 test("Wrong input is refused, whatever it is", only, async (t) => {
   const { ok, refused, choice, project, app } = await assistant(t), { id } = await project("Eins", { title: "Eintrag" }), uuid = "0".repeat(8) + "-0000-0000-0000-" + "0".repeat(12);
-  const bad = [null, 0, -1, 1.5, 1e300, "x", "", [], {}, true, "9".repeat(400)], fields = { enabled: "PUT /assistant", provider: "POST /assistant/models", mode: "POST /assistant/test", model: "POST /assistant/test", read: "POST /assistant/test", projects: "PUT /assistant", allow: `POST /assistant/requests/${uuid}`, generation: `POST /assistant/requests/${uuid}`, action: `PATCH /assistant/${id}/1`, x: `PATCH /assistant/${id}/1`, id: `POST /assistant/${id}/restore`, remove: "POST /assistant/key" };
+  const bad = [null, 0, -1, 1.5, 1e300, "x", "", [], {}, true, "9".repeat(400)], fields = { enabled: "PUT /assistant", provider: "POST /assistant/models", mode: "POST /assistant/test", ideas: "PUT /assistant", model: "POST /assistant/test", read: "POST /assistant/test", projects: "PUT /assistant", allow: `POST /assistant/requests/${uuid}`, generation: `POST /assistant/requests/${uuid}`, action: `PATCH /assistant/${id}/1`, x: `PATCH /assistant/${id}/1`, id: `POST /assistant/${id}/restore`, remove: "POST /assistant/key" };
   for (const [field, address] of Object.entries(fields)) for (const value of bad) {
     const [method, url] = address.split(" "), base = { "/assistant": { enabled: true, ...choice(), projects: [id] }, "/assistant/test": choice(), "/assistant/key": { provider: "openai" }, [`/assistant/requests/${uuid}`]: { allow: false }, [`/assistant/${id}/1`]: { action: "move", x: 1, y: 1 } }[url] ?? {};
-    if (value === true && ["enabled", "read", "remove", "allow"].includes(field)) continue; // that is right
+    if (value === true && ["enabled", "read", "ideas", "remove", "allow"].includes(field)) continue; // that is right
     const { status, body } = await app.call(method, `/api${url}`, { ...base, [field]: value });
     assert.ok(status >= 400 && status < 500, `${address} ${field}=${JSON.stringify(value)}: ${status} ${JSON.stringify(body)}`);
   }
@@ -72,17 +72,27 @@ test("Wrong input is refused, whatever it is", only, async (t) => {
 });
 
 test("It looks at a chosen project once for every change and keeps what it said", only, async (t) => {
-  const { ok, project, edit, change, allow, look, map, programs, asked, store } = await assistant(t), { id, entries: [entry, next] } = await project("Ausleihe", { title: "Die Bibliothek öffnet sonntags", kind: "note" }, { title: "Umbau" }), empty = await project("Leer"), other = await project("Privat", { title: "Nicht freigegeben" });
+  const { ok, project, edit, change, allow, look, map, programs, asked, store } = await assistant(t);
+  const title = "Die Bibliothek öffnet sonntags", quote = "Für die Rückgabe ist niemand eingeteilt.";
+  const { id, entries: [entry, next] } = await project("Ausleihe", { title, body: quote }, { title: "Umbau" });
+  const empty = await project("Leer"), other = await project("Privat", { title: "Nicht freigegeben" });
   await allow([id, empty.id]);
   const before = await ok("GET", `/projects/${id}`);
   await look(empty.id);
   assert.equal(programs.calls("question").length, 0, "an empty project needs no model");
-  programs.set({ answers: [note("Sonntags fehlt das Personal für die Rückgabe. Reicht ein Automat?", [entry])] });
-  const first = await look(id), [{ text, refs, status, createdAt }] = first.annotations;
-  assert.deepEqual([first.annotations.length, first.newId, text, refs, status, first.pending, first.running], [1, first.annotations[0].id, "Sonntags fehlt das Personal für die Rückgabe. Reicht ein Automat?", [entry], "visible", false, false]);
+  const observation = "Sonntags fehlt das Personal für die Rückgabe.", action = "Prüfe den Einsatz eines Automaten.";
+  programs.set({ answers: [finding(quote, observation, action)] });
+  const first = await look(id), [ink] = first.annotations, { text, refs, status, createdAt } = ink;
+  assert.deepEqual([first.annotations.length, first.newId, text, refs, status, first.pending, first.running], [1, ink.id, observation + " " + action, [entry], "visible", false, false]);
+  assert.deepEqual([ink.kind, ink.observation, ink.action, ink.stale], ["error", observation, action, false]);
+  assert.ok(!("hash" in ink || "proof" in ink));
+  assert.doesNotMatch(store(db => db.prepare("SELECT text FROM assistant_ink").get().text), /eingeteilt|excerpt|evidence/);
   assert.ok(Math.abs(Date.now() - Date.parse(createdAt)) < 5000);
   const [question] = asked();
-  assert.deepEqual([question.project, question.firstPass, question.delta.map(({ title }) => title)], ["Ausleihe", true, ["Umbau", "Die Bibliothek öffnet sonntags"]]);
+  assert.deepEqual([question.project, question.firstPass, question.delta.map(({ title }) => title)], ["Ausleihe", true, ["Umbau", title]]);
+  const [{ evidence, reads, ...review }] = asked("review");
+  assert.deepEqual(review, question, "the fresh review sees the same excerpts and no earlier verdict");
+  assert.deepEqual([evidence, reads], [[{ id: entry, title, excerpt: quote }], []]);
   assert.ok(!JSON.stringify(programs.calls()).includes("Nicht freigegeben"), "other projects stay out of it");
 
   await look(id);
@@ -95,21 +105,23 @@ test("It looks at a chosen project once for every change and keeps what it said"
   assert.equal((await map(id)).pending, true);
   assert.deepEqual([(await look(id)).pending, programs.calls("question").length], [false, 1], "another order is no change of what is known");
 
-  // Silence is an answer too, and what was said before goes along so that it is not said again.
+  // Silence counts as a successful check. Earlier remarks stay in the local database.
   await edit(id, entry, { body: "Ab März, mit zwei Personen." });
   assert.equal((await map(id)).pending, true);
-  programs.set({ answers: [note(null, [entry])] });
+  programs.set({ answers: [note(null)] });
   assert.deepEqual([(await look(id)).pending, programs.calls("question").length, programs.calls("review").length], [false, 2, 1]);
-  assert.deepEqual(asked()[1].previousRemarksOnlyForAvoidingRepetition, [{ text, status: "visible", refs: [entry] }]);
+  assert.ok(!("previousRemarksOnlyForAvoidingRepetition" in asked()[1]));
+  assert.ok(!programs.calls("question")[1].input.includes(text));
   assert.deepEqual([asked()[1].firstPass, asked()[1].delta[0].change], [false, "updated"]);
 
   // A repeated thought never reaches the map, a draft can still be dropped at the second look.
-  await edit(id, entry, { body: "Eins" });
-  programs.set({ answers: [note("Sonntags fehlt Personal für die Rückgabe: Reicht ein Automat?")] });
-  assert.equal((await look(id)).newId, undefined);
-  await edit(id, entry, { body: "Zwei" });
-  programs.set({ answers: [note("Ein ganz anderer Gedanke über Öffnungszeiten.")], publish: false });
-  assert.deepEqual([(await look(id)).newId, (await map(id)).annotations.length], [undefined, 1]);
+  await edit(id, entry, { body: "Sonntags ist die Rückgabe unbesetzt." });
+  programs.set({ answers: [finding("Sonntags ist die Rückgabe unbesetzt.", "Sonntags fehlt Personal für die Rückgabe.", action)] });
+  assert.deepEqual([(await look(id)).newId, programs.calls("review").length], [undefined, 2]);
+  await edit(id, entry, { body: "Der Eingang bleibt zu." });
+  programs.set({ answers: [{ say: { kind: "error", evidence: ["Der Eingang bleibt zu."] }, review: { kind: "silent" } }] });
+  const declined = await look(id);
+  assert.deepEqual([declined.newId, declined.pending, declined.annotations.length, programs.calls("review").length], [undefined, false, 1, 3]);
   assert.equal(store((db) => db.prepare("SELECT count(*) AS n FROM assistant_ink").get().n), 1);
   assert.equal(programs.calls("question").length, 4);
   // What no longer holds must not look like something that does, also when something else has changed.
@@ -125,7 +137,9 @@ test("A failed look is kept, tried again and forgotten once it works", only, asy
   const { ok, project, allow, look, programs } = await assistant(t), { id } = await project("Ausleihe", { title: "Eintrag" }), error = async () => (await ok("GET", "/assistant")).analyses[0].error;
   await allow([id]);
   const fails = [[{ exit: 1, stderr: "You've hit your usage limit." }, /Nutzungslimit/], [{ exit: 1, stderr: "Boom sk-secret" }, /konnte die Anfrage nicht abschließen/], [{ say: "kein JSON" }, /Modellantwort/], [note("Verweist auf Fremdes.", [999]), /Modellantwort/], [note("x".repeat(421)), /Modellantwort/], [{ say: { text: "Mehr als erlaubt", refs: [], run: "rm" } }, /Modellantwort/], [{ say: { read: 1 } }, /Modellantwort/],
-    [note("Mit Werkzeug", [], { before: [{ type: "item.completed", item: { type: "command_execution" } }] }), /konnte die Anfrage/]];
+    [{ say: { kind: "unknown", evidence: ["Eintrag"] } }, /Modellantwort/],
+    [finding("Eintrag", "Der Test scheitert.", "Prüfe den Zugang.", { review: { read: 1 } }), /Modellantwort/],
+    [finding("Eintrag", "Der Test scheitert.", "Prüfe den Zugang.", { before: [{ type: "item.completed", item: { type: "command_execution" } }] }), /konnte die Anfrage/]];
   for (const [answer, reason] of fails) {
     programs.set({ answers: [answer] });
     const { pending, annotations } = await look(id);
@@ -140,13 +154,13 @@ test("A failed look is kept, tried again and forgotten once it works", only, asy
   await look(id);
   assert.match(await error(), /nicht mehr verfügbar/);
   // Words about limits and a short loss of the connection are no failure.
-  programs.set({ models: [["model-large", "Model Large"]], answers: [note("Das usage limit der API ist der Engpass, quota exceeded.", [], { before: [{ type: "error", message: "Reconnecting... 1/5" }, "no JSON"] })] });
+  programs.set({ models: [["model-large", "Model Large"]], answers: [finding("Eintrag", "Das usage limit der API ist der Engpass, quota exceeded.", "Prüfe den Verbrauch.", { before: [{ type: "error", message: "Reconnecting... 1/5" }, "no JSON"] })] });
   assert.equal((await look(id)).annotations.length, 1);
   assert.equal(await error(), null);
   // Persian joins some letters with a sign of its own; signs that turn the direction of writing around stay out.
   for (const [text, fits] of [["کتابخانه را می\u200cخواهید یکشنبه باز کنید؟", true], ["Umgedreht: \u202enetleg\u202c", false]]) {
     await ok("POST", `/projects/${id}/items`, { title: text.slice(0, 9), kind: "note", parent: null });
-    programs.set({ answers: [note(text)] });
+    programs.set({ answers: [finding(text.slice(0, 9), text, "Prüfe die Öffnungszeiten.")] });
     assert.deepEqual([!!(await look(id)).newId, await error() === null], [fits, fits], text);
   }
   const { events } = await ok("GET", `/projects/${id}/journal?reads=1&limit=100`);
@@ -156,18 +170,25 @@ test("A failed look is kept, tried again and forgotten once it works", only, asy
 test("The programs get nothing but the question", only, async (t) => {
   Object.assign(process.env, { OPENAI_API_KEY: "sk-secret", ANTHROPIC_API_KEY: "sk-ant-secret", HTTPS_PROXY: "http://user:secret@proxy", CODEX_HOME: "/elsewhere" });
   t.after(() => { for (const name of ["OPENAI_API_KEY", "ANTHROPIC_API_KEY", "HTTPS_PROXY", "CODEX_HOME"]) delete process.env[name]; });
-  const { project, edit, allow, look, programs, dir } = await assistant(t), home = path.join(dir, "app-konfiguration"), { id, entries: [entry] } = await project("Ausleihe", { title: "Streng vertraulicher Titel" });
-  for (const [provider, thought] of [["codex", "Fehlt hier nicht der Vertrag?"], ["claude", "Sonntags könnte ein Automat aushelfen."]]) {
+  const { project, edit, change, allow, look, programs, dir } = await assistant(t), home = path.join(dir, "app-konfiguration"), { id, entries: [entry] } = await project("Ausleihe", { title: "Streng vertraulicher Titel" });
+  const rule = "Schreibe im Lesekreis Nordlicht kurze Sätze.";
+  await change(id, { body: rule }, "PUT", "/context/rules");
+  for (const [provider, observation, action] of [["codex", "Der Vertrag fehlt.", "Frage im Archiv nach."], ["claude", "Die Rückgabe ist unbesetzt.", "Prüfe den Einsatz eines Automaten."]]) {
     await allow([id], { provider });
     await edit(id, entry, { body: provider });
-    programs.set({ answers: [note(thought)] });
+    programs.set({ answers: [finding(provider, observation, action)] });
     assert.ok((await look(id)).newId);
   }
   const calls = programs.calls();
   assert.deepEqual(new Set(calls.map(({ kind }) => kind)), new Set(["login", "models", "probe", "question", "review"]));
+  for (const provider of ["codex", "claude"]) {
+    const passes = calls.filter(call => call.name === provider && ["question", "review"].includes(call.kind));
+    assert.deepEqual(passes.map(call => call.kind), ["question", "review"]);
+  }
   for (const { name, kind, args, env, folder, files, input } of calls) {
     assert.deepEqual([files, fs.existsSync(folder), folder.startsWith(dir)], [[], false, false], "an empty folder that is gone afterwards");
-    assert.ok(!JSON.stringify([args, env]).includes("secret") && !args.join(" ").includes("vertraulich"), "neither secrets nor content where others can see them");
+    assert.ok(!/secret|vertraulich|Nordlicht/.test(JSON.stringify([args, env])), `${name} ${kind} must keep secrets and project content out of arguments and environment`);
+    assert.equal(!!input?.includes(rule), ["question", "review"].includes(kind), `${name} ${kind} receives rules only on standard input during analysis`);
     assert.deepEqual([env.HOME, "OPENAI_API_KEY" in env || "HTTPS_PROXY" in env || "CODEX_HOME" in env], [home, false]);
     if (["question", "review"].includes(kind)) {
       assert.ok(input.includes("Streng vertraulicher Titel"));
@@ -185,7 +206,7 @@ test("The programs get nothing but the question", only, async (t) => {
 test("One look at a time; switching off or closing ends the program and everything it started", only, async (t) => {
   const { ok, app, project, allow, look, map, programs, dir } = await assistant(t), [a, b, c] = [await project("A", { title: "Alpha" }), await project("B", { title: "Beta" }), await project("C", { title: "Gamma" })].map(({ id }) => id);
   await allow([a, b, c]);
-  programs.set({ answers: [note("Zu Alpha fällt mir etwas ein.", [], { wait: 700 }), note("Und zu Gamma etwas anderes.")] });
+  programs.set({ answers: [finding("Alpha", "Alpha fehlt.", "Prüfe Alpha.", { wait: 700 }), finding("Gamma", "Gamma ist blockiert.", "Prüfe Gamma.")] });
   const first = look(a);
   await until(async () => (await map(a)).running && programs.calls("question").length, "a first look");
   assert.deepEqual([(await look(a)).running, programs.calls("question").length], [true, 1], "a second window does not ask again");
@@ -194,7 +215,7 @@ test("One look at a time; switching off or closing ends the program and everythi
   const third = look(c), overtaken = await second;
   assert.deepEqual([overtaken.pending, overtaken.running, programs.calls("question").length], [true, false, 1], "whoever leaves a project does not wait for it");
   assert.equal((await first).annotations.length, 1);
-  assert.equal((await third).annotations[0].text, "Und zu Gamma etwas anderes.");
+  assert.equal((await third).annotations[0].text, "Gamma ist blockiert. Prüfe Gamma.");
 
   // Switched off in the middle of a look.
   programs.set({ answers: [{ hang: true }] });
@@ -222,9 +243,9 @@ test("One look at a time; switching off or closing ends the program and everythi
 });
 
 test("What changes during a look waits for the next one", only, async (t) => {
-  const { ok, project, change, allow, look, map, programs, asked } = await assistant(t), { id } = await project("Ausleihe", { title: "Eins" });
+  const { ok, project, change, allow, look, map, programs, asked } = await assistant(t), { id } = await project("Ausleihe", { title: "Erster Eintrag" });
   await allow([id]);
-  programs.set({ answers: [note("Zu Eins fällt mir etwas ein.", [], { wait: 500 })] });
+  programs.set({ answers: [finding("Erster Eintrag", "Der Test scheitert.", "Prüfe den Zugang.", { wait: 500 })] });
   const run = look(id);
   await until(() => programs.calls("question").length, "a look");
   await ok("POST", `/projects/${id}/items`, { title: "Zwei", kind: "note", parent: null });
@@ -232,8 +253,8 @@ test("What changes during a look waits for the next one", only, async (t) => {
   await look(id);
   assert.deepEqual([asked()[1].delta.map(({ title }) => title), asked()[1].changedCount, (await map(id)).pending], [["Zwei"], 1, false]);
   // The project is locked while the model thinks: its answer is thrown away.
-  await ok("POST", `/projects/${id}/items`, { title: "Drei", kind: "note", parent: null });
-  programs.set({ answers: [note("Das darf nicht mehr ankommen.", [], { wait: 500 })] });
+  await ok("POST", `/projects/${id}/items`, { title: "Dritter Eintrag", kind: "note", parent: null });
+  programs.set({ answers: [finding("Dritter Eintrag", "Der Fehler besteht.", "Prüfe den Ablauf.", { wait: 500 })] });
   const late = look(id);
   await until(() => programs.calls("question").length === 3, "a look");
   await change(id, { aiAccess: "none" });
@@ -246,12 +267,16 @@ test("An agent looks things up, and a large project stays small enough", only, a
   assert.equal(upload.status, 200);
   await ok("POST", `/projects/${id}/items`, { title: "Quelle", kind: "source", parent: null, url: "https://example.org/a?key=geheimer-schluessel" });
   await allow([id], { mode: "agent" });
-  programs.set({ answers: [{ say: { search: "tresor" } }, { say: { read: (await ok("GET", `/projects/${id}`)).items.find(({ title }) => title === "Ziel").id, offset: 4800 } }, note("Liegt der Schlüssel noch im Tresor, wenn alle in Leipzig sind?")] });
+  programs.set({ answers: [{ say: { search: "tresor" } }, { say: { read: (await ok("GET", `/projects/${id}`)).items.find(({ title }) => title === "Ziel").id, offset: 4800 } }, finding(["Der Schlüssel liegt im Tresor.", "Umzug nach Leipzig"], "Der Schlüssel bleibt beim Umzug im Tresor.", "Kläre die Übergabe in Leipzig.")] });
   assert.ok((await look(id)).newId);
-  const talk = programs.calls("question").map(({ input }) => JSON.parse(input.slice(input.indexOf('[{"role"'))));
+  const talk = programs.calls("question").map(messages);
   assert.deepEqual(talk.map(({ length }) => length), [1, 3, 5]);
   assert.match(talk[1][2].content, /Der Schlüssel liegt im Tresor/);
   assert.equal(JSON.parse(talk[2][4].content).remainingReads, 0);
+  const [review] = asked("review");
+  assert.deepEqual(review.reads, [...JSON.parse(talk[1][2].content).data, JSON.parse(talk[2][4].content).data]);
+  assert.deepEqual(review.evidence.map(row => row.excerpt), ["Der Schlüssel liegt im Tresor.", "Umzug nach Leipzig"]);
+  assert.ok(!JSON.stringify(review).includes("geheimer-schluessel"));
   assert.match(JSON.stringify(asked()[0].delta), /Umzug nach Leipzig/, "the text of an attachment");
   assert.ok(!JSON.stringify(talk).includes("geheimer-schluessel") && JSON.stringify(talk).includes("example.org"), "an address may contain a key");
 
@@ -260,7 +285,7 @@ test("An agent looks things up, and a large project stays small enough", only, a
   await look(id);
   const { input } = programs.calls("question").at(-1);
   assert.ok(input.length < 23_000 + 6000, `${input.length} characters`);
-  assert.equal(JSON.parse(JSON.parse(input.slice(input.indexOf('[{"role"')))[0].content).changedCount, 120);
+  assert.equal(asked().at(-1).changedCount, 120);
 });
 
 test("There is a limit for one day", only, async (t) => {
@@ -345,7 +370,13 @@ async function services(t, answers) {
   fs.mkdirSync(bin);
   const program = (name, script) => { fs.writeFileSync(path.join(bin, name), `#!/bin/sh\necho "$@" >> ${bin}/argv\n${script}\n`, { mode: 0o755 }); return path.join(bin, name); };
   const tools = { keys: program("keys", `for last; do :; done\ncase $1 in store) cat > ${bin}/$last;; lookup) [ -f ${bin}/$last ] && cat ${bin}/$last || exit 1;; clear) rm ${bin}/$last;; esac`), dialog: program("dialog", `echo ${KEY}`) };
-  const request = async (url, { headers, body }) => { sent.push({ url, headers, body: body && JSON.parse(body) }); const answer = answers(new URL(url), body && JSON.parse(body)); return answer ? Response.json(answer) : new Response("sk-secret in the error", { status: 401 }); };
+  const request = async (url, { headers, body }) => {
+    const data = body && JSON.parse(body);
+    sent.push({ url, headers, body: data });
+    const answer = answers(new URL(url), data);
+    if (answer instanceof Response) return answer;
+    return answer ? Response.json(answer) : new Response("sk-secret in the error", { status: 401 });
+  };
   const server = createServer(db, { assistant: { home: path.join(dir, "home"), closing: closing.signal, request, tools } });
   await new Promise((done) => server.listen(0, "127.0.0.1", done));
   t.after(() => { closing.abort(); server.close(() => { db.close(); fs.rmSync(dir, { recursive: true, force: true }); }); server.closeAllConnections(); });
@@ -399,11 +430,51 @@ test("Services that fail say why, without repeating themselves", only, async (t)
   assert.equal((await ok("POST", "/assistant/models", { provider: "openai" })).connected, false, "a key that does not work is not kept");
 });
 
+test("Ollama diagnoses repetition locally, keeps failed checks pending and uses both note passes on retry", only, async t => {
+  const settings = { provider: "ollama", model: "local", mode: "chatbot", read: true };
+  const tags = { models: [{ name: settings.model, size: 15, capabilities: ["completion"] }] };
+  const completion = content => ({ done: true, message: { content } });
+  let reply = body => completion(codeIn(body.messages));
+  const { ok, sent, db } = await services(t, ({ pathname }, body) => pathname === "/api/tags" ? tags : reply(body));
+  const { id } = await ok("POST", "/projects", { name: "Foyer" });
+  const title = "Die Tür klemmt.", action = "Prüfe das Scharnier.";
+  await ok("POST", `/projects/${id}/items`, { title, kind: "note", parent: null });
+  await ok("POST", "/assistant/test", settings);
+  assert.equal(sent.at(-1).body.options.temperature, .45);
+  await ok("PUT", "/assistant", { enabled: true, ...settings, projects: [id] });
+  const run = () => ok("POST", `/assistant/${id}/analyze`, {}), chats = () => sent.filter(call => call.url.endsWith("/api/chat"));
+  const limit = "prediction aborted, token repeat limit reached";
+  for (const [error, variant, expected] of [
+    [limit, "plain", /Wiederholungen/],
+    [limit + " PRIVAT", "plain", /Fehler beim Erstellen/],
+    [limit, "unbounded", /Fehler beim Erstellen/],
+    [limit, "compressed", /Fehler beim Erstellen/],
+    [limit, "large", /Fehler beim Erstellen/],
+  ]) {
+    const text = JSON.stringify({ error, details: "PRIVAT".repeat(variant === "large" ? 200 : 1) });
+    const headers = variant === "unbounded" ? {} : { "content-length": String(Buffer.byteLength(text)) };
+    if (variant === "compressed") headers["content-encoding"] = "gzip";
+    reply = () => new Response(text, { status: 500, headers });
+    const before = chats().length, result = await run();
+    assert.deepEqual([result.pending, result.annotations, chats().length], [true, [], before + 1], "no automatic retries");
+    const { analyses } = await ok("GET", "/assistant");
+    assert.equal(analyses[0].lastSuccess, null);
+    assert.match(analyses[0].error, expected, variant);
+    assert.doesNotMatch(JSON.stringify(analyses), /PRIVAT|prediction aborted/);
+  }
+  assert.doesNotMatch(JSON.stringify(db.all("SELECT data FROM history_events")), /PRIVAT|prediction aborted/);
+  const { say, review } = finding(title, title, action), remaining = [say, review];
+  reply = () => completion(JSON.stringify(remaining.shift()));
+  const result = await run();
+  assert.deepEqual([result.pending, result.annotations[0].text, (await ok("GET", "/assistant")).analyses[0].error], [false, title + " " + action, null]);
+  assert.deepEqual(chats().slice(-2).map(({ body }) => body.options.temperature), [.1, .1]);
+});
+
 test("M5: a hard board stop releases the lease, closes the model and allows an immediate second analysis", only, async t => {
   const { dir, app, allow, project, look, programs, store } = await assistant(t);
   const a = await project("Alpha", { title: "Eintrag A" }), b = await project("Beta", { title: "Eintrag B" });
   await allow([a.id, b.id]);
-  programs.set({ answers: [note("Alte Antwort für Projekt A.", [], { wait: 4500 }), note("Frische Antwort für Projekt B.")] });
+  programs.set({ answers: [finding("Eintrag A", "Alte Antwort.", "Prüfe Projekt A.", { wait: 4500 }), finding("Eintrag B", "Frische Antwort.", "Prüfe Projekt B.")] });
   const first = look(a.id).catch(() => null);
   const { pid, folder } = await until(() => programs.calls("question")[0], "model started");
   const lease = () => store(sql => sql.prepare("SELECT lease FROM assistant_state WHERE project_id = ?").get(a.id).lease);
@@ -422,7 +493,7 @@ test("M5: a hard board stop releases the lease, closes the model and allows an i
       assert.equal(lease(), null);
       const old = await next.map(a.id);
       assert.deepEqual([old.running, old.pending, old.annotations], [false, true, []]);
-      assert.equal((await next.look(b.id)).annotations[0].text, "Frische Antwort für Projekt B.");
+      assert.equal((await next.look(b.id)).annotations[0].text, "Frische Antwort. Prüfe Projekt B.");
       const inactive = () => !alive(pid) && !fs.existsSync(folder);
       for (let i = 0; i < 50 && !inactive(); i++) await wait(20);
       assert.ok(inactive(), "an orphaned model program or its working directory survived the board");
@@ -458,5 +529,6 @@ test("only an explicitly image-capable model receives an image and no suggested 
   assert.equal(result.status, 200);
   assert.deepEqual(result.body.suggestion, { description });
   assert.deepEqual(sent.at(-1).body.messages[1].images, [bytes.toString("base64")]);
+  assert.equal(sent.at(-1).body.options.temperature, .45, "description drafts keep their own settings");
   assert.ok(!JSON.stringify(await ok("GET", "/projects/" + id)).includes(description));
 });

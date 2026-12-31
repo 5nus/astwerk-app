@@ -2,7 +2,7 @@
 [data-viewer] { min-width: 0; container-type: inline-size; }
 .quick-content [data-viewer] { height: 100%; }
 .viewer {
-  --zoom: 1; background: var(--well); color: var(--text); box-shadow: var(--hollow); overflow: clip; border-radius: 17px; display: flex; flex-direction: column; height: clamp(330px, 60dvh, 860px); font: 14px/1.45 var(--font); container-type: inline-size;
+  position: relative; --zoom: 1; background: var(--well); color: var(--text); box-shadow: var(--hollow); overflow: clip; border-radius: 17px; display: flex; flex-direction: column; height: clamp(330px, 60dvh, 860px); font: 14px/1.45 var(--font); container-type: inline-size;
   &.wide { position: fixed; inset: max(12px, 2.5dvh) max(10px, 2.5vw); padding: 0; margin: 0; width: auto; height: auto; max-width: none; max-height: none; border: 0; box-shadow: var(--shadow); }
   &::backdrop { background: #0c0812bc; }
 }
@@ -58,14 +58,49 @@
   }
 }
 .vw-mark, .vw-note-mark { position: absolute; pointer-events: none; background: #ffcd4099; mix-blend-mode: multiply; }
-.vw-note-mark { background: #66e4ba70; border-bottom: 1px solid #2e9573; &.flash { background: #b690ffb0; } }
-.vw-quote { position: absolute; right: 12px; box-shadow: var(--shadow); }
+/* Highlight colours are mixed with the paper, even in dark mode. */
+[data-ink=gold] { --marker: #ffc43c; }
+[data-ink=mint] { --marker: #51d6a5; }
+[data-ink=sky] { --marker: #66b9fc; }
+[data-ink=rose] { --marker: #fc87aa; }
+[data-ink=none] { --marker: var(--muted); }
+.viewer .vw-annotations { display: inline-flex; gap: 6px; width: auto; padding: 0 9px; font-size: 13px; font-weight: 550; color: var(--accent); background: var(--accent-soft); border-radius: 10px; }
+.vw-note-mark { position: absolute; pointer-events: none; background: color-mix(in srgb, var(--marker) 50%, transparent); mix-blend-mode: multiply; border-radius: 2px; }
+.vw-note-mark.flash { animation: vw-flash .8s ease-in-out 2; }
+@keyframes vw-flash { 50% { background: var(--marker); } }
+.vw-quoted { margin: 0; padding-left: 14px; max-height: 22vh; overflow: auto; color: var(--soft); border-left: 3px solid var(--accent); }
+.vw-palette, .vw-colors { display: flex; align-items: center; gap: 2px; }
+.vw-palette { position: absolute; z-index: 2; max-width: 100%; padding: 4px; background: var(--raised); color: var(--text); box-shadow: var(--shadow), inset 0 0 0 1px var(--line); border-radius: 14px; user-select: none; }
+.vw-palette button, .vw-colors .vw-swatch { display: inline-grid; place-items: center; position: relative; margin: 0; min-width: 0; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 10px; font: inherit; color: inherit; background: none; cursor: pointer; }
+.vw-palette button:hover, .vw-colors .vw-swatch:hover { background: var(--hover); }
+.vw-palette .vw-quote { display: flex; width: auto; gap: 6px; padding: 0 9px; margin-left: 3px; font-size: 13px; font-weight: 550; }
+.vw-palette .vw-quote svg { flex: none; }
+.vw-swatch span { display: block; width: 20px; height: 20px; border-radius: 50%; background: var(--marker); box-shadow: inset 0 0 0 1px #20142a18; }
+.vw-colors .vw-swatch input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; margin: 0; }
+.vw-swatch input:checked + span { outline: 2px solid var(--text); outline-offset: 2px; }
+.vw-swatch:has(:focus-visible) { outline: 2px solid var(--accent); }
+.vw-swatch[data-ink=none] span { background: linear-gradient(135deg, transparent 46%, var(--muted) 46% 54%, transparent 54%); border: 1px solid var(--muted); }
+.vw-drawing .vw-page, .vw-drawing .vw-text, .vw-drawing .vw-text > span { cursor: crosshair; user-select: none; touch-action: none; }
+.vw-area-preview { position: absolute; pointer-events: none; border: 1px dashed #6346aa; background: #9474ee40; }
+.viewer .vw-area-hint { position: absolute; z-index: 3; left: 50%; bottom: 12px; transform: translateX(-50%); background: var(--raised); color: var(--text); box-shadow: var(--shadow); white-space: nowrap; }
+.vw-passages li { position: relative; padding-right: 32px; border-left: 3px solid var(--marker); margin: 6px 0; }
+.vw-passages li:has(.vw-delete-note) { padding-right: 64px; }
+.vw-passages :is(.vw-edit-note, .vw-delete-note) { position: absolute; right: 0; top: 3px; width: 32px; height: 32px; padding: 0; display: grid; place-items: center; color: var(--muted); }
+.vw-passages .vw-edit-note:has(+ .vw-delete-note) { right: 32px; }
+.vw-passages .vw-delete-note:hover { color: var(--danger); }
+.actions [data-delete-passage] { margin-right: auto; }
+@container (width < 265px) {
+  .vw-palette .vw-quote { font-size: 0; gap: 0; padding: 0 4px; }
+}
 .vw-panel { width: min(32%, 330px); padding: 12px; overflow-y: auto; background: var(--panel); border-left: 1px solid var(--line); }
 .vw-panel, .vw-hits { font-size: 13px; list-style: none;
   ul { list-style: none; padding: 0 0 0 6px; }
   button { display: block; width: 100%; text-align: left; border-radius: 8px; padding: 7px; overflow-wrap: anywhere; color: var(--soft); }
   q { display: block; margin: 5px 0; color: var(--text); }
 }
+.vw-passages { list-style: none; padding: 0; margin: 0; }
+.vw-passages-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-block: 6px; }
+.vw-passages-bar .btn { flex: 1 1 100px; text-align: center; white-space: normal; min-height: 34px; height: auto; width: auto; background: var(--raised); font-size: 12px; }
 .vw-find { font-size: 12px; input { flex: 1 1 60px; min-width: 0; margin-right: 5px; font-size: 14px; padding: 6px 8px; } }
 .vw-hits { max-height: 96px; padding: 0 8px; overflow-y: auto; background: var(--panel); }
 @container (width < 490px) {
@@ -74,6 +109,9 @@
   .vw-stage { flex-direction: column-reverse; }
   .vw-panel { width: 100%; max-height: 35%; }
   .vw-body:has(.vw-page) { padding: 4px; }
+}
+@container (width < 380px) {
+  .vw-pdf .vw-tools { flex: 0 0 100%; justify-content: center; }
 }
 .link-card {
   display: flex; flex-wrap: wrap; gap: 16px 20px; overflow-wrap: anywhere;

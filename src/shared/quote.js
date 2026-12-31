@@ -50,18 +50,43 @@ export const findQuote = (original, quote) => placesOf(original, quote).next().v
 const escaped = (text) => text.replace(/[\\`*_[\]~|]/g, "\\$&").replace(/^(\d+)(?=[.)]\s)/, "$1\\").replace(/^(?=[#>+-])/, "\\");
 const unescaped = (text) => text.replace(/\\([\\`*_{}[\]()#+\-.!|~<>])/g, "$1");
 
-export function passageBody({ quote = "", comment = "", label, sha, page }) {
+// Optional Markdown link titles carry the highlighter settings. Old links
+// still work. Coordinates are ten-thousandths of a page, independent of zoom.
+const REFERENCE = /\[(?:\\.|[^\\[\]\n])*\]\(astwerk:pdf\/([a-f0-9]{64})#page=([1-9]\d{0,4})(?: "mark:(gold|mint|sky|rose|none)(?::(\d{1,9})|:box(\d{1,5},\d{1,5},\d{1,5},\d{1,5}))?")?\)/g;
+
+function settings(color, at, box) {
+  if (!color) return {};
+  if (box) {
+    const [x, y, w, h] = box.split(",").map(Number);
+    if (w && h && x + w <= 10000 && y + h <= 10000) return { color, rect: [x, y, w, h] };
+  }
+  return at ? { color, at: Number(at) } : { color };
+}
+
+// A stored offset disambiguates repeated words. Check it against the text
+// before using it, since extraction may change on a different reader.
+export function locate(text, { quote, at = 0 }) {
+  if (at) {
+    const match = findQuote(text.slice(at), quote);
+    if (match?.[0] === 0) return [at, at + match[1]];
+  }
+  return findQuote(text, quote);
+}
+
+export function passageBody({ quote = "", comment = "", label, sha, page, color = "mint", at = 0, rect = null }) {
   const words = searchable(quote).slice(0, MAX_QUOTE);
-  return [words && `> ${escaped(words)}`, comment.trim(), `[${escaped(`${label}, S. ${page}`)}](astwerk:pdf/${sha}#page=${page})`].filter(Boolean).join("\n\n");
+  const position = rect ? `:box${rect.join(",")}` : at ? `:${at}` : "";
+  const title = position || color !== "mint" ? ` "mark:${color}${position}"` : "";
+  return [words && `> ${escaped(words)}`, comment.trim(), `[${escaped(`${label}, S. ${page}`)}](astwerk:pdf/${sha}#page=${page}${title})`].filter(Boolean).join("\n\n");
 }
 
 /** Every passage a text refers to, with the quote above its reference and what was written between them. */
 export function passagesOf(body) {
   const text = String(body ?? "").replace(/\r\n?/g, "\n");
   let done = 0;
-  return Array.from(text.matchAll(/\[(?:\\.|[^\\[\]\n])*\]\(astwerk:pdf\/([a-f0-9]{64})#page=([1-9]\d{0,4})\)/g), ({ 0: reference, 1: sha, 2: page, index }) => {
+  return Array.from(text.matchAll(REFERENCE), ({ 0: reference, 1: sha, 2: page, 3: color, 4: at, 5: box, index }) => {
     const lines = text.slice(done, index).split("\n"), quoted = (line) => line.startsWith(">"), end = lines.findLastIndex(quoted) + 1, start = lines.slice(0, end).findLastIndex((line) => !quoted(line)) + 1;
     done = index + reference.length;
-    return { sha, page: Number(page), quote: unescaped(lines.slice(start, end).map((line) => line.replace(/^>\s?/, "")).join("\n")).trim(), comment: lines.slice(end).join("\n").trim() };
+    return { sha, page: Number(page), ...settings(color, at, box), quote: unescaped(lines.slice(start, end).map((line) => line.replace(/^>\s?/, "")).join("\n")).trim(), comment: lines.slice(end).join("\n").trim() };
   });
 }

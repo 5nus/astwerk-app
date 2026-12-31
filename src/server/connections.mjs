@@ -62,6 +62,7 @@ export function readConnectionFile(db, name) {
   if (!/^[a-z][a-z-]{1,30}\.(?:device|json)$/.test(name)) throw inaccessible();
   return parseSettings(new TextDecoder("utf-8", { fatal: true }).decode(readPrivateBytes(db, name)));
 }
+export const readSkillUpdate = db => readPrivateBytes(db, "skills.bundle");
 export const readExtension = db => readPrivateBytes(db, "Astwerk.mcpb");
 
 function read(db, app) {
@@ -102,7 +103,7 @@ function withConnections(db, use, create = false) {
 /** The AppImage launchers and extension share the same private directory as grants. */
 export function writeConnectionFile(db, name, bytes, validate) {
   const device = name === WEB + ".device";
-  if (!device && !["start.mjs", "start.sh", "Astwerk.mcpb"].includes(name) && !/^[a-z][a-z-]{1,30}\.json$/.test(name)) throw inaccessible();
+  if (!device && !["start.mjs", "start.sh", "Astwerk.mcpb", "skills.bundle"].includes(name) && !/^[a-z][a-z-]{1,30}\.json$/.test(name)) throw inaccessible();
   const file = path.join(connectionFolder(db), name);
   withConnections(db, (dir, here) => {
     const place = path.join(dir, name), target = identity(place);
@@ -233,7 +234,7 @@ export function revoke(db, app) {
   if (!validApp(app)) throw new UserError("Unbekannte Anwendung", 404);
   pendingFor(db).delete(app);
   withConnections(db, (dir, here) => {
-    for (const ending of ["json", ...TRACES]) {
+    for (const ending of ["json", "skills", ...TRACES]) {
       if (!here()) throw changed();
       fs.rmSync(path.join(dir, app + "." + ending), { force: true });
     }
@@ -270,6 +271,30 @@ export function grants(db, problems = new Map()) {
     const { projects, created, write, history } = grant;
     return { app, created, write, history, ...(typeof grant.extension === "boolean" && { extension: grant.extension }),
       revision: grant.revision ?? "legacy", projects: projects?.flatMap((key) => byKey.get(key) ?? []) ?? null, started: timeOf(traceOf(db, app, "start")), used: timeOf(traceOf(db, app, "call")) };
+  });
+}
+
+/** Like the call timestamps, these receipts are local to the permission.
+ * Neither project data nor an app's own name or text goes into the file. */
+export function sentSkills(db, app) {
+  if (!validApp(app)) return {};
+  try { return JSON.parse(readPrivateBytes(db, app + ".skills").toString("utf8")); }
+  catch { return {}; }
+}
+export function recordSkills(db, app, revision, sent) {
+  if (!validApp(app)) return;
+  const validate = () => {
+    const grant = read(db, app);
+    if (!grant || (grant.revision ?? grant.created) !== revision) throw changed();
+  };
+  withConnections(db, (dir, here) => {
+    validate();
+    const file = path.join(dir, app + ".skills"), target = identity(file);
+    if (target && (target.nlink !== 1n || !target.isFile())) return;
+    const entries = sentSkills(db, app);
+    if (sent.every(({ name, revision }) => entries[name]?.revision === revision)) return;
+    for (const { name, version, revision } of sent) entries[name] = { version, revision };
+    publishFile(file, JSON.stringify(entries), target, here, { validate });
   });
 }
 

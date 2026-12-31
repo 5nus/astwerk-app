@@ -69,7 +69,7 @@ const isSafe = (address) => { const { protocol, hostname } = new URL(address); r
  * `install`: { kind, run(file, { check, restart }) } of the desktop app, or null where Astwerk cannot replace itself.
  * `before`: saves what the new version might change. If that fails, the present version stays.
  */
-export function updater({ source, folder, install: offered = null, before, version = VERSION, arch = process.arch, request = fetch }) {
+export function updater({ source, folder, install: offered = null, before, onInstalledRelease, version = VERSION, arch = process.arch, request = fetch }) {
   const { feed, downloads, keys = {}, manual = [] } = source, install = manual.includes(KINDS[offered?.kind]?.platform) ? null : offered, ready = !!Object.keys(keys).length && isSafe(feed) && isSafe(downloads) && downloads.endsWith("/");
   const settings = path.join(folder, "einstellungen.json"), stored = path.join(folder, "version.json");
   let state = ready ? "idle" : "unavailable", release = null, pack = null, progress = null, error = null, running = null;
@@ -138,6 +138,10 @@ export function updater({ source, folder, install: offered = null, before, versi
     const found = verifiedRelease(text, keys);
     if (release && compareVersions(found.version, release.version) < 0)
       throw offline("Die angebotene Version ist älter als das bereits bekannte Update.");
+    if (found.version === version && found.skillDigests) {
+      // Only after the new board has actually started, never at download time.
+      try { onInstalledRelease?.(text, found.skillDigests); } catch { /* Optional, independent of the update. */ }
+    }
     if (compareVersions(found.version, version) <= 0) { forget(); return false; }
     pack = packageIn(found);
     release = found;

@@ -208,7 +208,7 @@ function packetOf(c, id, state) {
   const groups = Object.fromEntries(Object.entries(GROUPS).map(([name, choice]) => [name, group(c, id, choice)])), links = blockades(c, id), recent = history ? summary(db, id) : null;
   c.track(id, [...Object.values(groups).flatMap(({ items }) => items.map((entry) => entry.id)), ...links.slice(0, 12).flatMap(({ source, target }) => [source, target])]);
   return {
-    ...assistantPacket(db, id, state, { standard: !!c.reviewProject }), project: id, revision, snapshot: snapshotOf(c, id, pending.run), run: pending.run, focus: pending.focus, ...currentVision(db, id), groups,
+    ...assistantPacket(db, id, state, { standard: !!c.reviewProject, catalogOf: c.catalogOf }), project: id, revision, snapshot: snapshotOf(c, id, pending.run), run: pending.run, focus: pending.focus, ...currentVision(db, id), groups,
     links: links.slice(0, 12), links_truncated: links.length > 12, history, events: history ? recentEvents(c, id) : null,
     previous: history ? db.all("SELECT status, task, json_extract(data, '$.action') AS action FROM project_suggestions WHERE project_id = ? AND status <> 'filing' ORDER BY rowid DESC LIMIT 12", id) : undefined,
     summary: recent?.markdown.slice(0, 2000), summary_truncated: recent?.markdown.length > 2000, days: recent?.days, limit: unattended ? policy.limit : 5,

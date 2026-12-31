@@ -96,3 +96,8 @@
   label { display: grid; gap: 5px; min-width: 0; font-size: 13px; color: var(--muted); }
   select { width: 100%; font-size: 1rem; color: var(--text); }
 }
+
+.skill-status { min-width: 0; overflow-wrap: anywhere; font-size: 13px; line-height: 1.55; color: var(--muted); }
+.skill-status summary { cursor: pointer; color: var(--soft); }
+.skill-status ul { list-style: none; padding: 0; margin: 6px 0; }
+.skill-status code { font-size: .92em; }

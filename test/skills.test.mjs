@@ -251,14 +251,14 @@ test("without skills an app still learns whose map it is", async (t) => {
 });
 
 test("a conversation is known by its number, and without one by the app and the time", () => {
-  const recall = conversations(), had = (...who) => { const { skills } = recall(...who), { size } = skills; skills.add(size); return size; };
+  const recall = conversations(), had = (...who) => { const { skills } = recall(...who), { size } = skills; skills.set(size, size); return size; };
   assert.deepEqual([had("a", "ChatGPT"), had("a", "ChatGPT"), had("b", "ChatGPT"), had("a", "ChatGPT")], [0, 1, 0, 2]);
   assert.deepEqual([had(undefined, "Claude"), had(undefined, "Claude"), had(undefined, "Codex")], [0, 1, 0]);
 });
 
 test("an app that gives no number is told again after a pause", (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: 0 });
-  const recall = conversations(), had = (...who) => { const { skills } = recall(...who), { size } = skills; skills.add(size); return size; };
+  const recall = conversations(), had = (...who) => { const { skills } = recall(...who), { size } = skills; skills.set(size, size); return size; };
   assert.deepEqual([had(undefined, "Claude"), had("a", "ChatGPT")], [0, 0]);
   t.mock.timers.setTime(9 * 60_000);
   assert.equal(had(undefined, "Claude"), 1);

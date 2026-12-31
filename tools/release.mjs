@@ -8,6 +8,7 @@ import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sig
 import fs from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
+import { BUNDLED_SKILLS, loadBundledSkill } from "../src/server/skills.mjs";
 import { hashOf, signedBytes, verifiedRelease } from "../src/server/updates.mjs";
 import { RELEASES, VERSION } from "../src/server/version.mjs";
 import { KINDS, PLATFORMS } from "../src/shared/release.mjs";
@@ -37,7 +38,8 @@ export async function build({ packages, out, keys, notes = {}, version = VERSION
     found.push({ platform: KINDS[kind].platform, arch: ARCH[arch], kind, url: `${releases.downloads}${version}/${file}`, size: fs.statSync(path.join(store, file)).size, sha256: await hashOf(path.join(store, file)) });
   }
   if (!found.length) throw new Error(`Keine Pakete der Version ${version} in ${packages}.`);
-  const release = { version, released, notes, packages: found }, signatures = keys.map(([name, key]) => ({ key: name, value: sign(null, signedBytes(release), key).toString("base64") }));
+  const skillDigests = Object.fromEntries(BUNDLED_SKILLS.map(name => [name, loadBundledSkill(name).digest]));
+  const release = { version, released, notes, packages: found, skillDigests }, signatures = keys.map(([name, key]) => ({ key: name, value: sign(null, signedBytes(release), key).toString("base64") }));
   const text = `${JSON.stringify({ ...release, signatures }, null, 2)}\n`;
   try { verifiedRelease(text, releases.keys); } // what the installed apps will do with it
   catch (error) { fs.rmSync(target, { recursive: true }); throw error; }

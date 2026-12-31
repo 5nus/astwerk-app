@@ -5,6 +5,7 @@
 import { $, ACTIONS, S, projectLabel, ago, allProjects, api, appLabel, ask, assistantAvailable, browserChats, connectionsAvailable, date, draw, entryLine, fill, go, guard, html, icon, lastProject, lastStep, msg, onResume, rich, serverText, setProjects, t, tn, toast, waiting } from "../core.js";
 import { part } from "../parts.js";
 import { assistantCard, mountAssistant } from "./assistant.js";
+import { updateAssistantChecks } from "./assistant-checks.js";
 
 /** The last answer of the server, this Astwerk (/api/info), and why the last question failed. */
 let state = null, info = null, failure = null, turn = 0, timer;
@@ -119,10 +120,20 @@ function result({ id }) {
   return error && html`<div class="test-result warn" role="alert"><p>${t("Astwerk does not start: {error}", { error: serverText(error) })}</p>
     ${nextStep(t("Add Astwerk again and test once more. If the error persists, the message helps with troubleshooting."))}<div class="row-btns">${button("connect-app", { id }, t("Add again"))}</div></div>`;
 }
+function skillStatus(grant) {
+  const skills = grant?.skills;
+  if (!skills?.length) return "";
+  return html`<details class="skill-status app-detail" data-key="skills-${grant.app}">
+    <summary>${skills.some(s => s.pending) ? t("Skill update pending") : t("Skills last sent")}</summary>
+    <ul>${skills.map(s => html`<li>${s.name} ${s.version} · <code>${s.digest}</code>${s.pending && html` · <b>${t("Updated version pending")}</b>`}</li>`)}</ul>
+    ${t("Astwerk sends changes automatically with a tool response. The app decides how to use them.")}
+  </details>`;
+}
 function card(app) {
   const { tone = "", label, detail, next, buttons } = describe(app);
   return html`<article class="app-card" data-key="${app.id}" data-app-card="${app.id}" data-state="${app.state}"><header><b>${app.name}</b><small>${app.vendor}</small></header>
     <p class="app-state ${tone}"><span class="dot"></span><span>${label}</span></p>${detail && html`<p class="app-detail">${detail}</p>`}${next && nextStep(next)}
+    ${app.state === "verbunden" && skillStatus(grantOf(app.through ?? app.id))}
     ${buttons.some(Boolean) && html`<div class="row-btns">${buttons}</div>`}${app.state === "verbunden" && result(appOf(app.through ?? app.id))}</article>`;
 }
 
@@ -154,6 +165,7 @@ function webChat() {
     ${guidance[status] && html`<div role="status">${guidance[status]}</div>`}
     ${code && html`<div class="row-btns"><code data-pairing>${code}</code>
       <button type="button" class="btn small" data-act="copy-web-code">${t("Copy code")}</button></div>`}
+    ${skillStatus(grant)}
     ${connected && write === false && grant?.write && note(t("ChatGPT requested read access only."))}
     <div class="row-btns">
       ${ready && html`<button class="btn small primary" type="button" data-act="connect-web">${t("Connect ChatGPT in the browser")}</button>`}
@@ -270,20 +282,26 @@ let place = null;
 function show() {
   if (S.view !== "integrations" || !place) return;
   ($("[data-page=integrations]", place) ? draw : fill)(place, page());
+  updateAssistantChecks(place, state?.apps, !!failure, () => load({ diagnostics: true }));
 }
 /** Asks for the state of the connections. While an app still has to be finished elsewhere, it goes on asking. */
-async function load() {
+async function load({ diagnostics = false } = {}) {
   if (!connectionsAvailable) return;
-  const mine = ++turn, waited = new Set(state?.apps.filter(({ state: at }) => at === "wartet").map(({ id }) => id));
-  clearTimeout(timer);
+  // A recheck must not cancel a pending grant or the next poll for its completion.
+  const mine = diagnostics ? turn : ++turn, waited = new Set(state?.apps.filter(({ state: at }) => at === "wartet").map(({ id }) => id));
+  if (!diagnostics) clearTimeout(timer);
   try {
     const [connections, about] = await Promise.all([api("GET", "/api/connect"), info ?? api("GET", "/api/info")]);
     if (mine !== turn) return;
     state = connections; info = about; failure = null;
     if (!state.browser?.pending || state.browser.pendingRevision !== pairing?.revision) pairing = null;
-  } catch (error) { if (mine !== turn) return; failure = error; }
+  } catch (error) {
+    if (mine !== turn) return;
+    if (diagnostics) throw error; // keep the previous cards
+    failure = error;
+  }
   show();
-  if (failure) return;
+  if (failure || diagnostics) return; // a read-only check never starts a client probe
   for (const app of state.apps) if (app.state === "verbunden" && (waited.has(app.id) || (DIRECT[app.id] && opened.has(app.id)))) {
     opened.delete(app.id);
     toast(t("{app} is connected. You can now use Astwerk in the chat.", { app: appLabel(app) }));
@@ -293,7 +311,7 @@ async function load() {
   if (mine !== turn) return;
   if (S.view === "integrations") {
     if (state.apps.some(({ state: at, preparing }) => at === "wartet" || preparing) || state.browser?.pending || (grantOf(WEB.id) && !grantOf(WEB.id).used)) timer = setTimeout(load, 1800);
-    else if (grantOf(WEB.id)) timer = setTimeout(load, 10_000);
+    else if (state.grants.length) timer = setTimeout(load, 10_000);
   }
 }
 onResume(() => { if (S.view === "integrations") load(); });

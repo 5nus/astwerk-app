@@ -229,6 +229,25 @@ test("a settings refresh keeps keyboard focus on appearance and project access",
   }
 });
 
+test("the seventh project folder fills a gap in the palette and keeps its colour on hover", async t => {
+  const { page, open, call } = await astwerk(t);
+  const folders = ["violet", "blue", "teal", "green", "amber", "rose"].map((color, i) =>
+    ({ key: `f-${i}`, name: `Folder ${i + 1}`, color, children: [] }));
+  await call("PUT", "/api/workspace/layout", { expected_revision: 0, root: folders.map(({ key }) => key), folders });
+  await open("dashboard");
+  await page.locator('[data-act="new-project-folder"]').click();
+  await page.locator("#project-folder-name").fill("Seventh");
+  await page.locator("#dialog .btn.primary").click();
+  const last = page.locator("#side .folder-row", { hasText: "Seventh" });
+  await last.hover();
+  const hues = await page.locator(".project-folder").evaluateAll((nodes) =>
+    nodes.map(node => Number(getComputedStyle(node).getPropertyValue("--folder-hue"))).sort((a, b) => a - b));
+  assert.equal(hues.length, 7);
+  for (const [i, hue] of hues.entries()) assert.ok((hues[i + 1] ?? hues[0] + 360) - hue >= 30);
+  assert.equal(await last.locator(".ol-name").evaluate(node => getComputedStyle(node).color),
+    await last.locator(".fold-front").evaluate(node => getComputedStyle(node).fill));
+});
+
 test("a rejected sidebar folder keeps its name and colour through a retry", async t => {
   const { page, open, call } = await astwerk(t, { context: { serviceWorkers: "block" } });
   const dialog = page.locator("#dialog"), name = page.locator("#project-folder-name"), color = page.locator("#project-folder-color");

@@ -266,7 +266,7 @@ test("tasks and reviews go by the rules in force", async (t) => {
 test("the assistant at the board is told the rules apart from what it only reads", async (t) => {
   const { db, id, set } = workspace(t, "Randnotizen"), long = `Schreibt auf Englisch.${" Kurz.".repeat(1000)}`, asked = async () => {
     let said;
-    await think({ state: snapshot(db, id), before: null, notes: [], mode: "api" }, async (messages) => { said = messages.map(({ content }) => content); return '{"text":null,"refs":[]}'; });
+    await think({ state: snapshot(db, id), before: null, notes: [], mode: "chatbot" }, async (messages) => { said = messages.map(({ content }) => content); return '{"kind":"silent"}'; });
     return said;
   };
   assert.doesNotMatch((await asked()).join(), /Arbeitsregeln/);

@@ -7,7 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { createMcpHandler } from "@modelcontextprotocol/server";
-import { WEB, grantOf, prepareGrant, readConnectionFile, removeDevice, revoke, trace, writeConnectionFile } from "./connections.mjs";
+import { WEB, grantOf, prepareGrant, readConnectionFile, recordSkills, removeDevice, revoke, trace, writeConnectionFile } from "./connections.mjs";
 import { UserError } from "./errors.mjs";
 import { mcpFactory } from "./mcp.mjs";
 import { discardBody, responseText } from "./response-body.mjs";
@@ -63,6 +63,7 @@ function handler(db, link, restoring) {
   // outlives a cancelled request. They never enter the relay envelope.
   const deliveries = new AsyncLocalStorage();
   const make = mcpFactory(db, { grant, afterDelivery: confirm => deliveries.getStore()?.push(confirm), signs: "ChatGPT", localFiles: false, roots: [], purge: false, trash: false,
+    onSkills: (sent, revision) => recordSkills(db, WEB, revision, sent),
     onUse: () => { if (!link.signal.aborted) trace(db, WEB, "call"); } });
   const handle = createMcpHandler(make, { maxSubscriptions: 0 });
   link.signal.addEventListener("abort", handle.close, { once: true });

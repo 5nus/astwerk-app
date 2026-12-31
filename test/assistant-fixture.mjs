@@ -10,6 +10,9 @@ export const ROOT = path.resolve(import.meta.dirname, "..");
 export const only = { skip: process.platform === "win32" && "the stand-in programs need a POSIX system" };
 export async function until(check, what) { for (const end = Date.now() + 10_000; Date.now() < end; await wait(20)) { const found = await check(); if (found) return found; } assert.fail(`Never happened: ${what}`); }
 
+/** Codex puts the instructions before the conversation, Claude puts them in its arguments. */
+export const messages = ({ input }) => JSON.parse(input.slice(input.indexOf('[{"role"')));
+
 /** Astwerk with both stand-in programs. `allow` tests the connection and switches the assistant on for projects. */
 export async function assistant(t, { names, data } = {}) {
   const app = await startInstance(ROOT, { data }), programs = data ? null : aiPrograms(path.join(app.dir, "app-konfiguration"), names);
@@ -26,6 +29,6 @@ export async function assistant(t, { names, data } = {}) {
     async edit(id, entry, fields) { return ok("PATCH", `/items/${entry}`, { ...fields, expected_revision: (await ok("GET", `/projects/${id}`)).items.find((item) => item.id === entry).item_revision }); },
     look: (id) => ok("POST", `/assistant/${id}/analyze`, {}), map: (id) => ok("GET", `/assistant/${id}`),
     /** What the model was asked about projects so far, as the data it got. */
-    asked: () => programs.calls("question").map(({ input }) => JSON.parse(JSON.parse(input.slice(input.indexOf('[{"role"')))[0].content)),
+    asked: (kind = "question") => programs.calls(kind).map(call => JSON.parse(messages(call)[0].content)),
     store: (fn) => { const db = new DatabaseSync(path.join(app.dir, "astwerk.db")); try { return fn(db); } finally { db.close(); } } };
 }

@@ -95,7 +95,7 @@ export function waiting(label, delay = 300) {
 
 // ── Menu ────────────────────────────────────────────────────
 
-let opener = null;
+let opener = null, menuViewport;
 /**
  * A menu under `anchor`, or at `point` { x, y }. Entries: { label, icon, act, data, danger } or "-".
  * Choosing one runs its action like any other [data-act] button.
@@ -111,7 +111,17 @@ export function popMenu(anchor, entries, point = null) {
     Object.entries(entry.data ?? {}).map(([name, value]) => html`data-${name}="${value}" `)}>${entry.icon && icon(entry.icon, 15)}<span>${entry.label}</span></button>`))}`);
   anchor.setAttribute("aria-expanded", "true");
   menu.hidden = false;
-  const { offsetWidth: width, offsetHeight: height } = menu;
+  placeMenu();
+  // In a split window the visual viewport can settle a frame after resize.
+  // Leave the selected row mounted while its menu follows the button.
+  menuViewport ??= new ResizeObserver(placeMenu);
+  menuViewport.observe($("#app") ?? document.documentElement);
+  $("button", menu)?.focus({ preventScroll: true });
+}
+function placeMenu() {
+  const menu = $("#menu");
+  if (menu.hidden || !opener) return;
+  const { anchor, point } = opener, { offsetWidth: width, offsetHeight: height } = menu;
   const at = point ? { right: point.x + width, top: point.y, bottom: point.y } : anchor.getBoundingClientRect(), above = at.bottom + 6 + height > innerHeight;
   menu.style.left = `${Math.max(8, Math.min(innerWidth - width - 8, at.right - width))}px`;
   // The anchor can be in transit or outside the window when the menu opens.
@@ -119,11 +129,28 @@ export function popMenu(anchor, entries, point = null) {
   menu.style.top = `${Math.max(8, Math.min(innerHeight - height - 8, top))}px`;
   // It unfolds from the button that opened it.
   menu.style.setProperty("--from", `${point ? 0 : 100}% ${above ? 100 : 0}%`);
-  $("button", menu)?.focus({ preventScroll: true });
+  if (menu.contains(document.activeElement)) document.activeElement.scrollIntoView({ block: "nearest" });
+}
+/** Fitting the board can move a button after the viewport has settled. */
+export function refitMenu(stage) {
+  if (opener && !opener.point && stage.contains(opener.anchor)) placeMenu();
+}
+/** The portrait board can recreate a menu button or put it on another page. */
+export function replaceMenuAnchor(action, next, missing) {
+  if (!opener || opener.anchor.isConnected || opener.anchor.dataset.act !== action || $("#menu").hidden) return;
+  if (!next) {
+    closeMenu();
+    missing?.();
+    return;
+  }
+  opener.anchor = next;
+  next.setAttribute("aria-expanded", "true");
+  placeMenu();
 }
 export function closeMenu(restore = false) {
   const menu = $("#menu");
   if (menu.hidden) return;
+  menuViewport?.disconnect();
   menu.hidden = true;
   opener?.anchor.setAttribute("aria-expanded", "false");
   if (restore) opener?.anchor.focus({ preventScroll: true });

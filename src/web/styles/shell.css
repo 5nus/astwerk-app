@@ -13,7 +13,7 @@
   .ol-main { font-weight: 500; color: var(--muted); transition: color var(--d1); }
   .ol-row:is(:hover, .sel) .ol-main { color: var(--text); }
   .ol-row.sel .ol-main { font-weight: 560; }
-  .folder-row .ol-main { color: var(--folder-title, var(--text)); }
+  .folder-row .ol-name { color: var(--folder-title); }
 }
 .brand { flex: none; display: flex; align-items: center; gap: 10px; height: var(--head); margin-bottom: 18px; padding-left: 8px; font: 600 19px/1.5 var(--board); letter-spacing: -.025em;
   img { width: 26px; height: 26px; border-radius: 8px; }
@@ -51,8 +51,8 @@
   .project-row:hover & { rotate: 24deg; }
 }
 .project-folder {
-  &[data-color=violet] { --folder-title: var(--k-note); } &[data-color=blue] { --folder-title: var(--k-document); } &[data-color=teal] { --folder-title: var(--k-source); }
-  &[data-color=green] { --folder-title: var(--k-green); } &[data-color=amber] { --folder-title: var(--k-amber); } &[data-color=rose] { --folder-title: var(--k-image); }
+  --folder-title: oklch(var(--branch-l) .145 var(--folder-hue));
+  &[data-color^="hue-"] { --folder-title: oklch(var(--ink-l) .105 var(--folder-hue)); }
 }
 .project-drop-root { min-height: 12px; .project-dragging & { min-height: 24px; border: 1px dashed var(--line-3); border-radius: 7px; } }
 #side [data-project-drop=inside] { outline: 1px solid var(--accent); border-radius: 8px; background: var(--accent-soft); }
@@ -77,6 +77,7 @@
 #top-left, #top-right { display: flex; align-items: center; min-width: 0; }
 #top-left { gap: 4px; }
 #top-right { justify-content: flex-end; gap: 6px; }
+#top-right .ink-list { color: var(--ink-pen); padding-inline: 8px; gap: 5px; font-variant-numeric: tabular-nums; }
 .side-toggle { flex: none; margin-left: -8px; body:not(.side-closed) & { display: none; } }
 .archived-chip { flex: none; display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 9px; border: 1px solid var(--line); border-radius: 999px; font-size: 12px; color: var(--muted); &:hover { color: var(--text); background: var(--hover); } }
 

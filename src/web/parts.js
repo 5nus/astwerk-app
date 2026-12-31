@@ -41,7 +41,7 @@ export async function everything(now = false) {
 }
 
 const later = (name, run) => async (...args) => (here[name] ?? await part(name))[run](...args);
-// The board: showInTree(id, zoomOut), newTopic(parent), addEntries(topic) → menu entries, topicMenu(anchor, topic), setInk(project, notes, newId)
+// The board: showInTree(id, zoomOut), newTopic(parent), addEntries(topic) → menu entries, topicMenu(anchor, topic), setInk(project, state)
 export const showInTree = later("board", "showInTree"), newTopic = later("board", "newTopic"), addEntries = later("board", "addEntries"), topicMenu = later("board", "topicMenu"), setInk = later("ink", "setInk");
 // Entries: openItem(id, { select, keepPlace }), closeEditor(), pickTopic(title, current, exclude), moveItem(id), itemMenu(anchor, id)
 export const openItem = later("editor", "openItem"), closeEditor = later("editor", "closeEditor"), pickTopic = later("editor", "pickTopic"), moveItem = later("editor", "moveItem"), itemMenu = later("editor", "itemMenu");

@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import { aiPrograms, note } from "../ai-program.mjs";
+import { aiPrograms, finding } from "../ai-program.mjs";
 import { astwerk, until } from "./page.mjs";
 
 async function assistant(t, options) {
@@ -85,7 +85,7 @@ test("on a phone the data notice opens without granting access or running a test
   const calls = programs.calls().length;
   await hint.tap();
   await detail.waitFor();
-  assert.match(await detail.innerText(), /up to two new or changed files[^]*never gets the scratchpad/);
+  assert.match(await detail.innerText(), /up to two new or changed files[^]*The scratchpad and other projects are excluded/);
   assert.ok(await scope.evaluate(el => el.scrollWidth <= el.clientWidth));
   await hint.tap();
   await detail.waitFor({ state: "hidden" });
@@ -127,6 +127,7 @@ test("from the settings to the note at the map", async (t) => {
   assert.equal(await card.locator("[data-state]").innerText(), "Off");
   assert.equal(programs.calls().length, 0, "nothing is started before somebody wants it");
   await field("enabled").check();
+  assert.equal(await field("ideas").isChecked(), false);
   await card.getByText("Subscription sign-in found.").waitFor();
   assert.deepEqual([await field("provider").inputValue(), await field("model").inputValue()], ["codex", "Codex-Standard"]);
   const scope = card.locator(".assistant-scope");
@@ -134,7 +135,7 @@ test("from the settings to the note at the map", async (t) => {
   assert.equal(await scope.locator("p").isVisible(), false);
   await scope.locator("summary").press("Enter");
   await scope.locator("p").waitFor();
-  assert.match(await card.innerText(), /excerpts of the chosen projects to OpenAI[^]*never gets the scratchpad/);
+  assert.match(await card.innerText(), /excerpts of the chosen projects to OpenAI[^]*The scratchpad and other projects are excluded/);
   await hint("Choose at least one project.");
   await card.getByLabel("Garden").check();
   await hint("Allow reading first.");
@@ -148,6 +149,7 @@ test("from the settings to the note at the map", async (t) => {
   await field("model").selectOption({ label: "Model Large" });
   await hint("Test the connection first.");
   await field("mode").selectOption("agent");
+  await field("ideas").check();
   await button("Test connection").click();
   await card.getByText(/Tested on/).waitFor();
   await button("Save").click();
@@ -155,18 +157,25 @@ test("from the settings to the note at the map", async (t) => {
   assert.equal(await card.locator("[data-state]").innerText(), "On · Agent · ChatGPT subscription (Codex) · model-large · Nothing looked at yet");
   assert.deepEqual((({ enabled, provider, mode, model, read, projects }) => [enabled, provider, mode, model, read, projects])(await status()), [true, "codex", "agent", "model-large", true, [project]]);
 
-  // It looks when the project is opened, once, and the note stands at the map.
-  const entry = (await items()).find(({ kind }) => kind === "topic").id;
-  programs.set({ answers: [note("Who waters the garden while everybody is away?", [entry])] });
+  // It looks once when the project is opened. Its pen belongs on the affected branch.
+  const topic = (await items()).find(({ title }) => title === "Irrigation").id;
+  const evidence = "The irrigation pipe failed the pressure test.", action = "Check the irrigation pipe.";
+  const entry = await call("POST", `/api/projects/${project}/items`, { title: evidence, kind: "note", parent: topic });
+  programs.set({ answers: [finding(evidence, evidence, action)] });
   assert.equal(programs.calls("question").length, 0);
   await open();
   await until(async () => (await call("GET", `/api/assistant/${project}`)).annotations.length === 1, "a note");
-  await page.locator(".ink", { hasText: "Who waters the garden" }).waitFor();
+  await page.locator(`#stage .mnode[data-id="${topic}"] > .ink-pin`).click();
+  assert.equal(await page.locator("#dialog .ink-read strong").innerText(), evidence);
+  assert.match(await page.locator("#dialog .ink-read p").innerText(), /Check the irrigation pipe/);
+  await page.locator(`#dialog [value="source-${entry.id}"]`).click();
+  assert.equal(await page.inputValue("#ed-title"), evidence);
   await open("dashboard");
   await open();
   assert.equal(programs.calls("question").length, 1);
   await show();
   assert.match(await card.locator("[data-state]").innerText(), /Last looked at on/);
+  assert.equal(await field("ideas").isChecked(), true);
 
   await field("enabled").uncheck();
   assert.equal(await card.locator("[data-hint]").innerText(), "", "switching off needs nothing");
@@ -267,10 +276,38 @@ test("a late Codex test cannot confirm Claude after reopening the settings", asy
   assert.ok(await button("Save").isEnabled());
 });
 
-test("hidden notes come back to the map", async (t) => {
-  const { page, card, programs, show, on, said, call, project } = await assistant(t), texts = ["Water the beans in the morning.", "Paint the fence before the frost arrives.", "Ask the neighbours about compost.", "Gather seeds from last summer first."];
+test("turning off permission elsewhere retires the pen and keeps its earlier note readable", async t => {
+  const { page, programs, on, call, project, open } = await assistant(t);
+  const evidence = "The garden pump failed its test.";
+  await call("POST", `/api/projects/${project}/items`, { title: evidence, kind: "note", parent: null });
   await on();
-  for (const text of texts) { programs.set({ answers: [note(text)] }); await call("POST", `/api/assistant/${project}/analyze`, {}); await call("POST", `/api/projects/${project}/items`, { title: text, kind: "note", parent: null }); }
+  programs.set({ answers: [finding(evidence, evidence, "Check the garden pump.")] });
+  await open();
+  const pen = page.locator("#stage .ink-pin");
+  await pen.waitFor();
+  const before = programs.calls().length;
+  await call("PUT", "/api/assistant", { enabled: false });
+  await pen.waitFor({ state: "detached" });
+  await page.getByRole("button", { name: "One assistant note" }).click();
+  assert.match(await page.locator("#dialog").innerText(), /The assistant is off for this project/);
+  assert.equal(await page.locator("#dialog .ink-read strong").innerText(), evidence);
+  assert.equal(programs.calls().length, before);
+});
+
+test("hidden notes come back to the map", async (t) => {
+  const { page, card, programs, show, on, said, call, project } = await assistant(t);
+  await on();
+  const examples = [
+    ["The beans have dried out.", "Water the beans in the morning."],
+    ["The fence has lost its paint.", "Paint the fence before the frost arrives."],
+    ["The compost bin is empty.", "Ask the neighbours about compost."],
+    ["The seed packet is missing.", "Gather seeds from last summer first."],
+  ];
+  for (const [observation, action] of examples) {
+    await call("POST", `/api/projects/${project}/items`, { title: observation, kind: "note", parent: null });
+    programs.set({ answers: [finding(observation, observation, action)] });
+    await call("POST", `/api/assistant/${project}/analyze`, {});
+  }
   await show();
   await card.getByText("Hidden margin notes (1)").click();
   assert.match(await card.locator("details.grant-more").innerText(), /Water the beans/);
@@ -281,7 +318,9 @@ test("hidden notes come back to the map", async (t) => {
   assert.ok(await card.locator("details.grant-more").evaluate((el) => el.open));
   assert.equal(programs.calls().length, asked, "that starts no program");
   await page.locator(`#side [data-act=project][data-id="${project}"]`).first().click();
-  await page.locator(".ink", { hasText: "Water the beans" }).waitFor();
+  await page.getByRole("button", { name: "3 assistant notes" }).click();
+  await page.locator("#menu [data-act=ink-open]", { hasText: "The beans have dried out." }).click();
+  assert.match(await page.locator("#dialog .ink-read").innerText(), /Water the beans/);
 });
 
 test("a key is asked for, used and taken away again", async (t) => {
@@ -289,6 +328,7 @@ test("a key is asked for, used and taken away again", async (t) => {
   let key = false, saved = { enabled: false, provider: "ollama", mode: "chatbot", model: "", read: false, cloudAvailable: true, subscriptions: [], testedAt: null, projects: [], analyses: [] };
   await page.route(/\/api\/assistant/, async (route) => {
     const what = route.request().url().split("/api/assistant")[1], body = route.request().postDataJSON();
+    if (what === "/checks") return route.fallback();
     if (body) sent.push([what, body]);
     if (what === "/key" && !body.remove && sent.length === 3) return route.fulfill({ status: 400, json: { error: "Schlüsseleingabe abgebrochen." } });
     if (what === "/key") key = !body.remove;
@@ -357,7 +397,7 @@ test("an app asks to become the assistant", async (t) => {
   }
   await disclosure.press("Enter");
   await dialog.locator("#request-scope").waitFor();
-  assert.match(await dialog.innerText(), /excerpts of the project to OpenAI[^]*never gets the scratchpad/);
+  assert.match(await dialog.innerText(), /excerpts of the project to OpenAI[^]*The scratchpad and other projects are excluded/);
   await disclosure.click();
   await dialog.locator("#request-scope").waitFor({ state: "hidden" });
   assert.equal(programs.calls().length, 0, "nothing happens before somebody says yes");

@@ -1,48 +1,45 @@
 // PDF pages, text and passages all use coordinates relative to the same
 // page. Only pages near the viewport need a raster image and selectable text.
-import { $, $$, S, ask, draw, guard, html, insertItem, loading, notice, publicView, safeUrl, saveAndReload, t, tn, topicOptions } from "../core.js";
-import { findQuote, MAX_QUOTE, passageBody, passagesOf, searchable } from "../../shared/quote.js";
+import { $, $$, ACTIONS, S, ask, deletionBasis, draw, guard, html, icon, insertItem, item, kids, notice, patchEntry, publicView, safeUrl, saveAndReload, t, tn, toast, topicOptions } from "../core.js";
+import { marker, colorChoices } from "./ink.js";
+import { locate, passageBody, passagesOf } from "../../shared/quote.js";
 
 const box = ([x, y, w, h]) => `left:${100 * x}%;top:${100 * y}%;width:${100 * w}%;height:${100 * h}%`;
 const marks = (rects, name) => rects.map((rect) => html`<span class="${name}" style="${box(rect)}"></span>`);
 const measure = document.createElement("canvas").getContext("2d");
 measure.font = "100px sans-serif";
 function textLayer(runs, ratio) {
+  let offset = 0;
   return runs.map(({ text, box: [x, y, w, h], end }) => {
     const size = 100 * h * ratio, width = size * measure.measureText(text).width;
-    return html`<span style="left:${x * 100}%;top:${y * 100}%;font-size:${size}cqw;transform:scaleX(${width ? w * 10000 / width : 1})">${text}</span>${end && html`<br>`}`;
+    const at = offset;
+    offset += text.length + (end ? 1 : 0);
+    return html`<span data-at="${at}" style="left:${x * 100}%;top:${y * 100}%;font-size:${size}cqw;transform:scaleX(${width ? w * 10000 / width : 1})">${text}</span>${end && html`<br>`}`;
   });
 }
 
-// Keep long quotes out of URLs. Locate them in the text layer that was
-// already loaded for selecting the passage, including line breaks.
-function highlights(runs, notes) {
-  let text = "";
-  const parts = runs.map(({ text: value, box, end }) => {
-    const at = text.length;
-    text += value + (end ? "\n" : "");
-    return { at, box, size: value.length };
-  });
-  return notes.map(({ quote, id }) => {
-    const found = findQuote(text, quote);
+const original = runs => runs.map(r => r.text + (r.end ? "\n" : "")).join("");
+function highlights(page, runs, notes) {
+  const text = original(runs), spans = $$(".vw-text span", page), sheet = page.getBoundingClientRect();
+  if (!sheet.width) return [];
+  return notes.map(part => {
+    const { id, color = "mint", rect, quote } = part;
+    if (color === "none") return false;
+    const mark = coords => html`<span class="vw-note-mark" data-entry="${id}" data-ink="${color}" style="${box(coords)}"></span>`;
+    if (rect) return mark(rect.map(n => n / 10000));
+    const found = quote && locate(text, part);
     if (!found) return false;
-    const [start, end] = found;
-    return html`<div data-highlight="${id}">${marks(parts.flatMap(({ at, size, box: [x, y, w, h] }) => {
-      const first = Math.max(0, start - at), last = Math.min(end - at, size);
-      return last <= first ? [] : [[x + w * first / size, y, w * (last - first) / size, h]];
-    }), "vw-note-mark")}</div>`;
+    return spans.map(span => {
+      const at = Number(span.dataset.at), node = span.firstChild;
+      const start = Math.max(0, found[0] - at), end = Math.min(found[1] - at, node?.length ?? 0);
+      if (end <= start) return false;
+      const range = document.createRange();
+      range.setStart(node, start);
+      range.setEnd(node, end);
+      const r = range.getBoundingClientRect();
+      return mark([(r.left - sheet.left) / sheet.width, (r.top - sheet.top) / sheet.height, r.width / sheet.width, r.height / sheet.height]);
+    });
   });
-}
-
-function keep(entry, page, quote) {
-  return ask(t("Save passage"), html`<blockquote>${quote}</blockquote>
-    <label>${t("Comment")}<textarea id="ps-comment" autofocus rows="3"></textarea></label>
-    <label>${t("Topic")}<select id="ps-parent">${topicOptions(entry.parent ?? null)}</select></label>`,
-  t("Save"), { save: () => {
-    const comment = $("#ps-comment").value.trim(), parent = $("#ps-parent").value;
-    return saveAndReload(insertItem({ title: (comment || quote).split("\n")[0].slice(0, 180), kind: "note", parent: parent === "auto" ? "auto" : Number(parent) || null,
-      body: passageBody({ quote, comment, label: entry.fileName, sha: entry.file, page }), links: [{ to: entry.id }] }));
-  } });
 }
 
 function bookmarks(entries) {
@@ -52,13 +49,17 @@ function bookmarks(entries) {
 
 export function pdf({ model, entry, tools, tool, body, find, image, get, commands, focus, stepper, current, pageTo }) {
   const panel = find(".vw-panel"), extra = find(".vw-extra"), layers = new Map(), { pages, outline } = model;
-  let notes = [], side, turn = 0, timer, hits = [], hit = 0, selected;
-  draw(tools, html`${outline.length > 0 && tool("outline", t("Contents"), "outline")}${tool("find", t("Search in document"), "search")}${tool("notes", t("Passages"), "note")}`);
+  let notes = [], side, turn = 0, timer, hits = [], hit = 0, jump;
+  draw(tools, html`${outline.length > 0 && tool("outline", t("Contents"), "outline")}${tool("find", t("Search in document"), "search")}
+    <button type="button" class="vw-tool vw-annotations" data-vw="notes" aria-expanded="false">${icon("note", 16)}${t("Annotations")}</button>`);
   draw(body, html`${pages.map(({ number, width, height }) => html`<div class="vw-page" data-page="${number}" style="aspect-ratio:${width}/${height}"></div>`)}`);
   const elements = $$(".vw-page", body);
   function paint(n) {
     const layer = layers.get(n);
-    if (layer) draw($(".vw-underlines", elements[n - 1]), html`${highlights(layer.runs, notes.filter(({ page }) => page === n))}`);
+    const page = elements[n - 1], underlines = $(".vw-underlines", page);
+    if (!underlines) return;
+    draw(underlines, html`${highlights(page, layer?.runs ?? [], notes.filter(part => part.page === n))}`);
+    if (jump?.page === n) reveal();
   }
   async function load(el) {
     const n = Number(el.dataset.page), { width, height } = pages[n - 1];
@@ -72,7 +73,7 @@ export function pdf({ model, entry, tools, tool, body, find, image, get, command
       layers.set(n, layer);
       draw($(".vw-text", el), html`${textLayer(layer.runs, height / width)}`);
       paint(n);
-    } catch { /* A page without a text layer is still readable. */ }
+    } catch { if (el.firstChild === pic) paint(n); }
   }
   const visible = new Set(), observer = new IntersectionObserver((changes) => {
     for (const { target, isIntersecting } of changes) {
@@ -89,6 +90,7 @@ export function pdf({ model, entry, tools, tool, body, find, image, get, command
   }, { root: body, rootMargin: "1100px 0px" });
   elements.forEach((el) => observer.observe(el));
   stepper(t("Page"), pages.length, (n) => {
+    jump = null;
     const el = elements[n - 1];
     current(n);
     body.scrollTop = el.offsetTop - elements[0].offsetTop;
@@ -100,50 +102,123 @@ export function pdf({ model, entry, tools, tool, body, find, image, get, command
   body.addEventListener("click", (e) => {
     if (e.target.closest("[data-retry]")) load(e.target.closest(".vw-page"));
   });
+  const noteBody = part => passageBody({ ...part, label: entry.fileName, sha: entry.file });
+  const title = ({ page, quote, comment }) => (comment || quote || t("Page {n}", { n: page })).split("\n")[0].slice(0, 180);
+  function editable(part) {
+    return part.source.kind === "note" && part.source.body === noteBody(part);
+  }
+  const deletable = part => editable(part) && !part.source.file && !kids(part.id).length;
+  const deletePassage = guard(async (part, draft = null) => {
+    if (!part || !ink || !deletable(part)) return;
+    const { id, source } = part;
+    if (item(id)?.item_revision !== source.item_revision || item(id)?.created !== source.created)
+      throw new Error(t("The project has changed in the meantime. Check the current state and confirm again."));
+    const basis = deletionBasis(id);
+    const confirmed = await ask(t("Delete passage"),
+      html`<p>${t("The entry “{title}” will also be deleted. The PDF will stay unchanged.", source)}</p>`, t("Delete"), { danger: true });
+    if (!confirmed) return draft && keep(part, "", draft);
+    return ACTIONS["item-delete"]({ dataset: { id, ...basis } });
+  });
+  async function write(part, parent) {
+    if (part.source) {
+      const { id, item_revision, body, title: previous } = part.source;
+      const patch = { body: noteBody(part), expected_revision: item_revision };
+      if (title(passagesOf(body)[0]) === previous) patch.title = title(part);
+      await saveAndReload(patchEntry(id, patch));
+    } else {
+      await saveAndReload(insertItem({ title: title(part), kind: "note", parent,
+        body: noteBody(part), links: [{ to: entry.id }] }));
+    }
+    refresh();
+  }
+  async function keep(part, quickColor, draft = part) {
+    if (quickColor) {
+      await write({ ...part, color: quickColor }, entry.parent ?? null);
+      return toast(t("Annotation saved"));
+    }
+    const { quote, rect, source, page } = part, marked = quote || rect;
+    const pending = ask(source ? t("Edit annotation") : marked ? t("Highlight and comment") : t("Comment on page {n}", { n: page }), html`
+      ${quote && html`<blockquote class="vw-quoted">${quote}</blockquote>`}
+      ${marked && html`<div class="vw-colors" role="group" aria-label="${t("Highlight color")}"></div>`}
+      <label class="field"><span>${t("Comment")}</span><textarea id="ps-comment" autofocus rows="3" ${!marked && "required"}>${draft.comment}</textarea></label>
+      ${!source && html`<label class="field"><span>${t("Topic")}</span><select id="ps-parent">${topicOptions(entry.parent ?? null)}</select></label>`}`,
+    t("Save"), { save: () => {
+      const field = $("#ps-comment"), comment = field.value.trim(), parent = $("#ps-parent")?.value;
+      if (!marked && !comment) { field.focus(); return false; }
+      const color = $('#dialog input[name="ps-color"]:checked')?.value;
+      return write({ ...part, comment, color }, parent === "auto" ? "auto" : Number(parent) || null);
+    } });
+    const dialog = $("#dialog"), form = $("form", dialog);
+    if (source && deletable(part)) {
+      $(".actions", dialog).insertAdjacentHTML("afterbegin", html`<button type="button" class="btn danger" data-delete-passage>${icon("trash", 15)}${t("Delete passage")}</button>`);
+      $("[data-delete-passage]", dialog).onclick = () => dialog.close("delete");
+    }
+    if (marked) colorChoices($(".vw-colors", form), draft.color ?? "mint", !!source);
+    await pending;
+    if (dialog.returnValue === "delete") return deletePassage(part, {
+      comment: $("#ps-comment", form).value, color: $('input[name="ps-color"]:checked', form)?.value,
+    });
+  }
+  const edit = id => {
+    const part = notes.find(n => n.id === id);
+    if (part && editable(part)) return keep(part);
+    if (part) return import("../parts.js").then(m => m.openItem(id));
+  };
+  const ink = !publicView && marker(body, {
+    pageText: n => layers.has(n) && original(layers.get(n).runs), save: keep, edit,
+  });
   function list() {
-    draw(panel, html`<h4>${tn(notes.length, "{n} passage", "{n} passages")}</h4>${notes.map(({ page, quote, comment, id }) => html`
-      <button class="vw-passage-jump" type="button" data-vw="jump" data-to="${page}" data-note="${id}">${t("p. {n}", { n: page })}<q>${quote}</q>${comment}</button>`)}`);
+    draw(panel, html`<h4>${tn(notes.length, "{n} passage", "{n} passages")}</h4>
+      ${ink && html`<div class="vw-passages-bar"><button type="button" class="btn small" data-vw="note-area">${t("Highlight area")}</button>
+        <button type="button" class="btn small" data-vw="note-page">${t("Comment on this page")}</button></div>`}
+      ${notes.length ? html`<ol class="vw-passages">${notes.map(part => html`<li data-ink="${part.color ?? "mint"}">
+        ${ink && editable(part) && html`<button type="button" class="vw-edit-note" data-vw="note-edit" data-note="${part.id}" title="${t("Edit annotation")}" aria-label="${t("Edit annotation")}">${icon("edit", 15)}</button>`}
+        ${ink && deletable(part) && html`<button type="button" class="vw-delete-note" data-vw="note-delete" data-note="${part.id}" title="${t("Delete passage")}" aria-label="${t("Delete passage")}">${icon("trash", 15)}</button>`}
+        <button class="vw-passage-jump" type="button" data-vw="jump" data-to="${part.page}" data-note="${part.id}">${t("p. {n}", { n: part.page })}${part.quote && html`<q>${part.quote}</q>`} ${part.comment}</button>
+        </li>`)}</ol>` : html`<p class="vw-note">${ink ? t("Select text and choose a color or add a comment.") : t("No annotations yet")}</p>`}`);
   }
   function refresh() {
-    const next = S.data.items.flatMap(({ body, id }) => body?.includes(entry.file) ? passagesOf(body).filter(({ sha }) => sha === entry.file).map((part) => ({ ...part, id })) : []);
-    if (JSON.stringify(notes) === JSON.stringify(next)) return;
-    notes = next.sort((a, b) => a.page - b.page);
-    for (const n of layers.keys()) paint(n);
+    const next = S.data.items.flatMap(source => source.body?.includes(entry.file) ? passagesOf(source.body)
+      .filter(({ sha }) => sha === entry.file).map(part => ({ ...part, id: source.id, source })) : []).sort((a, b) => a.page - b.page);
+    if (next.length === notes.length && next.every((note, i) => note.source === notes[i].source)) return;
+    notes = next;
+    for (const el of visible) paint(Number(el.dataset.page));
     if (side === "notes") list();
   }
   function outer(name) {
     side = name === side ? null : name;
     panel.hidden = !side;
+    find('[data-vw="notes"]').setAttribute("aria-expanded", String(side === "notes"));
     if (side === "notes") list();
     if (side === "outline") draw(panel, html`<nav class="vw-outline">${bookmarks(outline)}</nav>`);
   }
   commands.notes = () => outer("notes");
+  if (ink) {
+    commands["note-edit"] = button => edit(Number(button.dataset.note));
+    commands["note-delete"] = button => deletePassage(notes.find(n => n.id === Number(button.dataset.note)));
+    commands["note-page"] = () => keep({ page: Number(find(".vw-number").value) || 1 });
+    commands["note-area"] = () => { outer(null); ink.area(); };
+  }
   commands.outline = () => outer("outline");
   commands.jump = ({ dataset: { to, note } }) => {
     pageTo(Number(to));
-    for (const el of $$(`[data-highlight="${note}"] .vw-note-mark`, elements[to - 1])) {
+    if (!note || !elements[to - 1]) return;
+    jump = { page: Number(to), note };
+    if (layers.has(jump.page) || $(".vw-note-mark", elements[to - 1])) reveal();
+  };
+  // A distant page may still be waiting for its text layer.
+  function reveal() {
+    const { page, note } = jump;
+    jump = null;
+    const signs = $$(`.vw-note-mark[data-entry="${note}"]`, elements[page - 1]);
+    if (!signs.length) return;
+    const view = body.getBoundingClientRect(), at = signs[0].getBoundingClientRect();
+    if (at.bottom > view.bottom || at.top < view.top) body.scrollTop += at.top - view.top - view.height / 3;
+    if (at.right > view.right || at.left < view.left) body.scrollLeft += at.left - view.left - view.width / 3;
+    for (const el of signs) {
       el.classList.add("flash");
       setTimeout(() => el.classList.remove("flash"), 1800);
     }
-  };
-
-  function selection() {
-    const range = getSelection(), page = range?.anchorNode?.parentElement?.closest(".vw-page");
-    find(".vw-quote")?.remove();
-    if (!page || !body.contains(page) || !page.contains(range.focusNode) || range.isCollapsed) return;
-    const quote = searchable(range.toString()).slice(0, MAX_QUOTE);
-    if (!quote) return;
-    selected = { page: Number(page.dataset.page), quote };
-    const rect = range.getRangeAt(0).getBoundingClientRect(), top = rect.bottom - page.getBoundingClientRect().top;
-    page.insertAdjacentHTML("beforeend", html`<button type="button" data-vw="quote" class="btn primary vw-quote" style="top:${Math.min(top + 6, page.clientHeight - 42)}px">${t("Save passage")}</button>`);
-  }
-  if (!publicView) {
-    body.onpointerup = body.onkeyup = (e) => { if (!e.target.closest(".vw-quote")) setTimeout(selection, 0); };
-    commands.quote = async (button) => {
-      button.remove();
-      await keep(entry, selected.page, selected.quote);
-      refresh();
-    };
   }
 
   function clear() {
@@ -203,6 +278,7 @@ export function pdf({ model, entry, tools, tool, body, find, image, get, command
   commands.next = () => visit(hit + 1);
   commands.prev = () => visit(hit - 1);
   return { refresh, press(e) {
+    if (e.key === "Escape" && ink && ink.escape()) return true;
     if (e.key === "Escape" && find(".vw-find")) commands.find();
     else if (e.key === "Enter" && e.target.matches(".vw-find input")) visit(hit + (e.shiftKey ? -1 : 1));
     else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") { if (!find(".vw-find")) commands.find(); find(".vw-find input").select(); }

@@ -1,5 +1,6 @@
 // The addresses of the project assistant. Only the app on this computer has
 // them, and no AI app gets any of them as a tool.
+import { assistantChecks } from "./assistant-checks.mjs";
 import { NOTE_ACTIONS, editNote, projectAssistant, restoreNote, view } from "./assistant-runs.mjs";
 import { STANDARD } from "./assistant-programs.mjs";
 import { NEEDS_KEY } from "./assistant-services.mjs";
@@ -8,7 +9,7 @@ import { array, choice, flag, id as idOf, object, problemsOf, revision, string, 
 import { PAGE } from "./task-filing.mjs";
 
 const PROVIDER = choice("ollama", ...Object.keys(STANDARD), ...NEEDS_KEY), CHOICE = { provider: PROVIDER, mode: choice("chatbot", "agent"), model: string(200), read: flag }, PLACE = { type: "number", minimum: -1e7, maximum: 1e7 };
-const SETTINGS = object({ enabled: flag, ...CHOICE, projects: array(idOf, 10_000) }, ["enabled"]), TEST = object(CHOICE), LIST = object({ provider: PROVIDER }), KEY = object({ provider: choice(...NEEDS_KEY), remove: flag }, ["provider"]);
+const SETTINGS = object({ enabled: flag, ideas: flag, ...CHOICE, projects: array(idOf, 10_000) }, ["enabled"]), TEST = object(CHOICE), LIST = object({ provider: PROVIDER }), KEY = object({ provider: choice(...NEEDS_KEY), remove: flag }, ["provider"]);
 const ANSWER = object({ allow: flag, project: idOf, generation: revision }, ["allow"]), NOTE = object({ action: choice(...NOTE_ACTIONS), x: PLACE, y: PLACE }, ["action"]), RESTORE = object({ id: idOf });
 const BASE = { expected_revision: revision, generation: revision };
 const GRANT = object({ ...BASE, enabled: flag, confirmed: flag });
@@ -27,6 +28,7 @@ export function assistantRoutes(on, db, { assistant } = {}) {
     return run(body, ...params);
   });
   on("GET", "/assistant", own.status);
+  on("GET", "/assistant/checks", () => assistantChecks(db));
   take("PUT", "/assistant", SETTINGS, own.save);
   take("POST", "/assistant/models", LIST, ({ provider }) => own.models(provider));
   take("POST", "/assistant/key", KEY, own.changeKey);

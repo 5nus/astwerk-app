@@ -16,7 +16,7 @@ const ROOM = 8000, chat = (settings) => ({ headers: bearer, path: "/chat/complet
 /** `fits`: models that answer in text and may be asked for JSON. `text`: the answer, if it is complete. */
 const SERVICES = {
   // Models that Ollama only passes on to a cloud are left out.
-  ollama: { url: "http://127.0.0.1:11434/api", models: "/tags", ms: 3500, path: "/chat", body: (messages) => ({ messages, stream: false, think: false, format: "json", options: { num_ctx: 16_384, num_predict: 850, temperature: .45 } }),
+  ollama: { url: "http://127.0.0.1:11434/api", models: "/tags", ms: 3500, path: "/chat", body: (messages, { reviewNotes = false } = {}) => ({ messages, stream: false, think: false, format: "json", options: { num_ctx: 16_384, num_predict: 850, temperature: reviewNotes ? .1 : .45 } }),
     text: ({ done, done_reason: reason, message }) => done && reason !== "length" && message?.content, fits: ({ id, size, capabilities, remote_model: model, remote_host: host }) => has(capabilities, "completion") && size > 0 && !model && !host && !/cloud$/i.test(id),
     explain: (late) => new UserError(late ? "Ollama antwortet zu langsam." : "Ollama ist nicht erreichbar oder konnte das Modell nicht laden.", 503) },
   openai: { url: "https://api.openai.com/v1", models: "/models", ...chat({ max_completion_tokens: ROOM, store: false }), fits: ({ id }) => /^gpt-(4o|4\.1|[5-9](?:\.\d+)?)(?:-(?:mini|nano|chat-latest|\d{4}-\d{2}-\d{2}))*$/.test(id) },
@@ -34,16 +34,27 @@ export function service(id, key, request = fetch) {
   const images = new Set();
   const { url, models, ms = 12_000, headers = () => ({}), path, body, text, fits, explain = explained } = SERVICES[id];
   async function call(path, signal, content) {
-    let response;
+    let response, failure;
     try {
       signal.throwIfAborted();
       response = await request(url + path, { method: content ? "POST" : "GET", headers: { ...headers(key), "content-type": "application/json" }, redirect: "error", signal, body: content && JSON.stringify(content) });
-      if (!response.ok) discardBody(response.body);
+      // Only classify small, plain failures from the local runner. A provider
+      // can include project text in errors, so never log or relay their wording.
+      if (id === "ollama" && content && response.status === 500) {
+        failure = "Ollama meldet einen Fehler beim Erstellen der Antwort.";
+        const size = Number(response.headers.get("content-length"));
+        if (size > 0 && size <= 1024 && !response.headers.has("content-encoding")) {
+          const result = JSON.parse(await responseText(response, signal, 1024));
+          if (result?.error === "prediction aborted, token repeat limit reached")
+            failure = "Ollama hat die Antwort wegen zu vieler Wiederholungen abgebrochen. Falls das erneut passiert, wähle ein anderes Modell.";
+        } else discardBody(response.body);
+      } else if (!response.ok) discardBody(response.body);
       else {
         const answer = JSON.parse(await responseText(response, signal, 8 * 1024 * 1024));
         if (isObject(answer)) return answer;
       }
     } catch { /* What the other side says could repeat the question or the key. */ }
+    if (failure && !signal.aborted) throw new UserError(failure, 502);
     throw explain(signal.aborted, response?.status);
   }
   return {
@@ -66,10 +77,10 @@ export function service(id, key, request = fetch) {
       }
       return new Map(available.map((row) => [row.id, row.id]).sort(([a], [b]) => (a < b ? -1 : 1)));
     },
-    async ask(model, messages, signal) {
+    async ask(model, messages, signal, options) {
       if (!images.has(model) && messages.some(message => message.images?.length || Array.isArray(message.content)))
         throw new UserError("Das Modell meldet keine Bildunterstützung. Das Bild wurde nicht gesendet.");
-      const answer = text(await call(path, signal, { model, ...body(messages) }));
+      const answer = text(await call(path, signal, { model, ...body(messages, options) }));
       if (typeof answer !== "string") throw new UserError("Keine vollständige JSON-Antwort. Bitte anderes Modell testen.", 502);
       return answer;
     },

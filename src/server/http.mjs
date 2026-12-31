@@ -174,10 +174,14 @@ export function boardHandler(db, { info = () => ({ version: VERSION }), ...own }
 export function createServer(db, { host, ...own } = {}) {
   let hosts = new Set([host]);
   const handle = boardHandler(db, { ...own, info: () => ({ root: path.resolve(ROOT), data: db.dir, port: server.address()?.port ?? null, node: process.execPath, env: process.env.ASTWERK_ENV || "development", version: VERSION }) });
-  const mcp = mcpOverHttp(mcpFactory(db), (res, status, error, headers) => send(res, status, { error }, JSON_TYPE, headers));
+  // The local board must be able to diagnose a broken skill even if MCP cannot start.
+  let mcp;
   const answer = async (req, res, url) => {
     if (own.backups?.restoring() && /^\/(api\/|mcp$)/.test(url.pathname)) throw new UserError("Astwerk stellt den Datenbestand gerade wieder her.", 503);
-    if (url.pathname === "/mcp") return db.withinGeneration(async () => mcp(req, res, req.method === "POST" ? await readJson(req, MCP_LIMIT) : undefined));
+    if (url.pathname === "/mcp") {
+      mcp ??= mcpOverHttp(mcpFactory(db), (res, status, error, headers) => send(res, status, { error }, JSON_TYPE, headers));
+      return db.withinGeneration(async () => mcp(req, res, req.method === "POST" ? await readJson(req, MCP_LIMIT) : undefined));
+    }
     return handle(req, res, url);
   };
   const server = http.createServer((req, res) => {

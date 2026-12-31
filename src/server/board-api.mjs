@@ -7,6 +7,7 @@ import { allProjects, findElsewhere, mentionedElsewhere, mergeAcross, resolveRef
 import { AREAS } from "../shared/areas.mjs";
 import { mentionOf } from "../shared/references.mjs";
 import { areaBoard, setArea } from "./areas.mjs";
+import { inkRevision } from "./assistant-notes.mjs";
 import { filingNotice } from "./assistant-queue.mjs";
 import { sourceEntries, toCsl } from "./bibliography.mjs";
 import { toBibtex } from "./bibtex.mjs";
@@ -252,7 +253,7 @@ export function boardRoutes(on, db, { connections, updates, support, assistant }
   on("PUT", "/workspace/layout", ({ body }) => saveLayout(db, body));
   on("GET", "/workspace/skills", ({ query }) => {
     if (!skillsOn()) return [];
-    return skillCatalog().skills.map(({ name, description, version, origin, delivery, files, uri, body: ruleText }) => ({ name, description, version, origin, delivery, ...(query.get("full") === "1" && { body: files.get(uri).bytes.toString("utf8"), ...(origin === "external" && { ruleText }) }) }));
+    return skillCatalog({ refreshExternal: true }).skills.map(({ name, description, version, origin, delivery, files, uri, body: ruleText }) => ({ name, description, version, origin, delivery, ...(query.get("full") === "1" && { body: files.get(uri).bytes.toString("utf8"), ...(origin === "external" && { ruleText }) }) }));
   });
   on("GET", "/templates", () => listTemplates(db));
   on("GET", "/templates/:id", ({ params: [id] }) => getTemplate(db, id));
@@ -284,8 +285,11 @@ export function boardRoutes(on, db, { connections, updates, support, assistant }
   on("POST", "/projects/:id/unarchive", ({ params: [id], body }) => onSeen(id, body, () => projects.setArchived(db, id, false)));
   on("GET", "/projects/:id/rev", ({ params: [id] }) => {
     sweepTemporary(db); // open views notice within a second that something expired
-    return { rev: project(db, id).rev, temporaryRevision: temporaryRevision(db, id), workspaceRevision: db.get("SELECT rev FROM workspace_layout WHERE id = 1")?.rev ?? 0,
-      filing: assistant ? filingNotice(db, id) : undefined };
+    return db.read(() => {
+      const { rev } = project(db, id);
+      return { rev, temporaryRevision: temporaryRevision(db, id), workspaceRevision: db.get("SELECT rev FROM workspace_layout WHERE id = 1")?.rev ?? 0,
+        inkRevision: assistant ? inkRevision(db, id, rev) : undefined, filing: assistant ? filingNotice(db, id) : undefined };
+    });
   });
   on("GET", "/projects/:id/briefing", ({ params: [id], query }) => briefing(db, id, query.get("focus")));
   on("GET", "/projects/:id/scratchpad", ({ params: [id] }) => projects.scratchpad(db, id));

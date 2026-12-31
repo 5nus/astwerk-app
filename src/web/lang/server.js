@@ -2,6 +2,10 @@
 // connected AI apps read it. {name} stands for any text. tools/texts.mjs says
 // which messages are missing here.
 const MESSAGES = {
+  "Ollama meldet einen Fehler beim Erstellen der Antwort.": "Ollama reported an error while generating the response.",
+  "Ollama hat die Antwort wegen zu vieler Wiederholungen abgebrochen. Falls das erneut passiert, wähle ein anderes Modell.": "Ollama stopped the response because it repeated itself too often. If this happens again, choose another model.",
+  "Astwerk konnte seine Skills nicht laden. Prüfe „KI-Werkzeuge und Skills“.": "Astwerk could not load its skills. Check “AI tools and skills”.",
+  "Der Projektassistent konnte seine Skills nicht laden. Prüfe „KI-Werkzeuge und Skills“.": "The project assistant could not load its skills. Check “AI tools and skills”.",
   "Höchstens {n} Schritte in allen Befunden zusammen, es sind {given}. Verschiebe mehrere Einträge mit einem move.": "At most {n} steps in all findings together, but there are {given}. Move several entries with a single move.",
   "{title} (#{id}) ist kein Thema. Ein Vorschlag zur Gliederung ändert, verbindet und löscht nur Themen. Einträge verschiebt er, und aus einer Notiz kann er mit fields.kind=\"task\" eine Aufgabe machen.": "{title} (#{id}) is not a topic. A proposal for the outline changes, merges, links and deletes topics only. It moves entries, and it can turn a note into a task with fields.kind=\"task\".",
   "{title} (#{id}): Ein Vorschlag kann nur aus einer Notiz eine Aufgabe machen. Dabei darf er den Titel ändern, der Text bleibt.": "{title} (#{id}): A proposal can only turn a note into a task. It may change the title, and the text stays.",

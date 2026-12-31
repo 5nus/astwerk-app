@@ -2,7 +2,7 @@
 // every project as long as the tab is open. When it moves, only the transform
 // of #world changes; a new scale also writes the few numbers of optics.js.
 // What hands do to it is in gestures.js.
-import { $, drawnSite, hydrate, moves, scoped, touchApp } from "../core.js";
+import { $, drawnSite, hydrate, moves, refitMenu, scoped, touchApp } from "../core.js";
 import { LIMIT, WIDTH, between, branchBounds, extent, fit, frameOf, target } from "./geometry.js";
 import { apparent, atRest, growth, level, optics, scaleFor } from "./optics.js";
 
@@ -286,6 +286,7 @@ export function mountCamera(stage, state, map, on, { width, height, arrive = nul
     }
     state.fresh = false;
     paint();
+    refitMenu(stage);
   }
   /** Opening the editor narrows the board before the browser says so. */
   const followWindow = () => { if (stage.clientWidth !== w || stage.clientHeight !== h) settle(); };

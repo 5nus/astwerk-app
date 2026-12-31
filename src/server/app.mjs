@@ -8,12 +8,13 @@ import path from "node:path";
 import { backupKeeper } from "./backups-api.mjs";
 import { browserChat } from "./browser-chat.mjs";
 import { appName, connector, openWithSystem } from "./connect.mjs";
-import { grantOf, trace } from "./connections.mjs";
+import { grantOf, recordSkills, trace } from "./connections.mjs";
 import { databaseFile, frozen, otherVersion, platformFolder, SCHEMA_VERSION, workspaceFiles } from "./database.mjs";
 import { UserError } from "./errors.mjs";
 import { createExample } from "./demo.mjs";
 import { createServer } from "./http.mjs";
 import { serveOverStdio } from "./mcp.mjs";
+import { packageCatalog, publishSkills } from "./skill-update.mjs";
 import { support } from "./support.mjs";
 import { keepSwept, sweepTemporary } from "./temporary.mjs";
 import { updater } from "./updates.mjs";
@@ -105,7 +106,7 @@ function startBoard(dir, { start, real, chatgpt, install, request, host, demo, p
   const serve = ["mcp", "--data", db.dir], connections = connector(db, { browser: browserChat(db, closing.signal, backups.restoring), sandbox: home, options: home ? { home, env: {} } : {}, open: home ? async () => false : openWithSystem,
     chatgpt: home ? null : chatgpt, start: { ...start, args: [...start.args, ...serve], unpacked: start.unpacked && [...start.unpacked, ...serve] } });
   connections.keepUp().catch((error) => console.error(error)); // nobody waits for it
-  const updates = updater({ source: RELEASES, folder: path.join(db.dir, "updates"), install, before: backups.beforeUpdate, request });
+  const updates = updater({ source: RELEASES, folder: path.join(db.dir, "updates"), install, before: backups.beforeUpdate, onInstalledRelease: (text, digests) => publishSkills(db, text, digests), request });
   const server = createServer(db, { connections, updates, backups, host, support: support(problems), assistant: { home, closing: closing.signal } });
   // A test neither asks the published addresses for a new version nor keeps backups.
   const testing = ["test", "eval"].includes(process.env.ASTWERK_ENV), stop = testing ? () => {} : updates.start();
@@ -152,7 +153,14 @@ export function serveApp(dir, { app, test = false, reviewProject = null }) {
   if (diverted(dir)) throw new Error("Windows legt neue Dateien von Programmen, die diese App startet, getrennt ab. Astwerk öffnet deine Daten deshalb von hier aus nicht, sie könnten sonst beschädigt werden. Claude Code, Codex und Kopieren und Einfügen funktionieren.");
   const db = openWorkspace(dir);
   // The connection test of the board (--test) is no use by the app.
-  serveOverStdio(db, { localFiles: !reviewProject, reviewProject, ...(app && { grant: grantOf(db, app), signs: appName(app), ...(!test && { onConnect: () => trace(db, app, "start"), onUse: () => trace(db, app, "call") }) }) });
+  serveOverStdio(db, {
+    catalogOf: process.versions.electron ? packageCatalog(db) : undefined, localFiles: !reviewProject, reviewProject,
+    ...(app && { grant: grantOf(db, app), signs: appName(app) }),
+    ...(app && !test && {
+      onConnect: () => trace(db, app, "start"), onUse: () => trace(db, app, "call"),
+      onSkills: (sent, revision) => recordSkills(db, app, revision, sent),
+    }),
+  });
   const stop = keepSwept(() => sweepTemporary(db));
   process.stdin.once("end", () => { stop(); db.close(); });
 }

@@ -10,6 +10,8 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { hashOf } from "../src/server/updates.mjs";
 import { pdf } from "../test/files.mjs";
 import { build, check } from "./release.mjs";
@@ -60,11 +62,16 @@ const pages = await serve(() => path.join(released, "pages")), store = await ser
 const releases = { feed: `${pages.base}updates/stable.json`, downloads: store.base, keys }, packaging = JSON.parse(fs.readFileSync(path.join(ROOT, "src/desktop/packaging.json"), "utf8"));
 // Verify cached archives offline against the checksums in the locked Electron package.
 const electronDownload = { checksums: JSON.parse(fs.readFileSync(path.join(ROOT, "node_modules/electron/checksums.json"), "utf8")) };
-let child;
+let child, client;
 try {
+  // Keep the advertised version identical so only the content distinguishes it.
+  const previous = at("previous-skills");
+  fs.cpSync(path.join(ROOT, "skills"), previous, { recursive: true });
+  fs.appendFileSync(path.join(previous, "astwerk-writing/SKILL.md"), "\nPrevious writing standard.\n");
   await Promise.all([OLD, NEW].map(async (version) => {
     const config = at(`${version}.json`);
-    fs.writeFileSync(config, JSON.stringify({ ...packaging, electronDownload, directories: { ...packaging.directories, output: at("dist", version) }, extraMetadata: { version, updates: releases } }));
+    const files = version === NEW ? packaging.files : [...packaging.files.filter(item => item !== "skills/"), { from: previous, to: "skills" }];
+    fs.writeFileSync(config, JSON.stringify({ ...packaging, files, electronDownload, directories: { ...packaging.directories, output: at("dist", version) }, extraMetadata: { version, updates: releases } }));
     await run(process.execPath, [path.join(ROOT, "node_modules/electron-builder/cli.js"), "--config", config, "--linux", "--publish", "never", "--projectDir", ROOT], { cwd: ROOT, maxBuffer: 1e8 });
   }));
   step("zwei Pakete gebaut");
@@ -116,6 +123,11 @@ try {
   assert.equal(grants.length, 1);
   assert.deepEqual([grants[0].projects.map(p => p.id), grants[0].write, grants[0].history], [[project.id], false, false]);
 
+  client = new Client({ name: "claude-ai", version: "1" });
+  await client.connect(new StdioClientTransport({ ...entry, args: [...entry.args, "--app", "claude-desktop"] }));
+  const ask = async () => (await client.callTool({ name: "list_projects", arguments: {} })).content[0].text;
+  assert.match(await ask(), /Previous writing standard/);
+  assert.doesNotMatch(await ask(), /<astwerk-skill>/);
   await call(view, "POST", "/updates/install", {});
   view.close();
   const restarted = Date.now();
@@ -136,7 +148,17 @@ try {
   assert.equal(await hashOf(image), (await check(target, releases)).packages[0].sha256);
   const again = await call(view, "GET", "/connect"), second = await call(view, "POST", "/connect/test", { app: "claude-desktop" });
   assert.deepEqual([again.start, second.ok, second.server], [entry, true, NEW], "the entry in the AI app stays valid");
-  assert.deepEqual(again.grants, grants, "the permission is unchanged");
+  const permission = ({ started, used, skills, ...choice }) => choice;
+  assert.deepEqual(again.grants.map(permission), grants.map(permission), "the permission is unchanged");
+  assert.ok(again.grants[0].skills.find(s => s.name === "astwerk-writing").pending);
+  const updated = await ask();
+  assert.match(updated, /Working standard of Astwerk \(astwerk-writing/);
+  assert.doesNotMatch(updated, /Previous writing standard/);
+  assert.doesNotMatch(await ask(), /<astwerk-skill>/);
+  assert.ok(!(await call(view, "GET", "/connect")).grants[0].skills.some(s => s.pending));
+  await client.close();
+  client = null;
+  step("Neue Schreibregeln in der laufenden KI-Verbindung genau einmal zugestellt");
   step("Projekte da, KI-Verbindung unverändert gültig, Version aktuell");
 
   // Closing puts a loaded update in place without starting again.
@@ -178,6 +200,7 @@ try {
   console.error(error, child?.log());
   process.exitCode = 1;
 } finally {
+  await client?.close();
   await close(port);
   child?.kill();
   pages.stop(); store.stop();

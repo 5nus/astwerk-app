@@ -4,7 +4,11 @@
 import { $, $$, ACTIONS, FOLDER, S, projectLabel, api, ask, draw, guard, html, hueOf, icon, integrations, item, kindIcon, msg, pinned, popMenu, projectSign, setProjects, t, tc } from "../core.js";
 import { archiveProject, trashProject } from "../parts.js";
 
-const COLORS = [["violet", msg("Violet")], ["blue", msg("Blue")], ["teal", msg("Teal")], ["green", msg("Green")], ["amber", msg("Amber")], ["rose", msg("Rose")]];
+// Stored key, label and OKLCH hue. Lightness follows the current theme.
+const COLORS = [
+  ["violet", msg("Violet"), 294], ["blue", msg("Blue"), 244], ["teal", msg("Teal"), 185],
+  ["green", msg("Green"), 132], ["amber", msg("Amber"), 80], ["rose", msg("Rose"), 354],
+];
 
 /** Keys "p-<project>" and "f-…": `root` in order, folders as { key, name, color, open, children }. */
 let layout = { root: [], folders: [] }, revision = 0;
@@ -78,8 +82,8 @@ function projectRow(project, parent) {
     ${action("trash-project", t("Move “{name}” to the trash", { name }), t("Move to trash"), "trash", " project-trash")}</div>`;
 }
 function folderRow({ key, name, color, open, children }) {
-  const inside = children.map((child) => projectOf(child.slice(2))).filter(Boolean), current = inside.some(({ id }) => id === S.data?.project.id), hue = /^hue-(\d{1,3}\.\d{2})$/.exec(color)?.[1];
-  return html`<section class="project-folder" data-key="folder-${key}" data-color="${color}"${hue && html` style="--folder-title:oklch(79% 0.105 ${hue})"`}>
+  const inside = children.map((child) => projectOf(child.slice(2))).filter(Boolean), current = inside.some(({ id }) => id === S.data?.project.id);
+  return html`<section class="project-folder" data-key="folder-${key}" data-color="${color}" style="--folder-hue:${folderHue(color)}">
     <div class="project-row folder-row ol-row folder${open && " open"}${current && !open && " sel"}" data-row="${key}" data-parent="">
       <button type="button" class="proj ol-main" draggable="true" data-act="toggle-project-folder" data-id="${key}" aria-expanded="${!!open}" aria-controls="${key}-contents" title="${name}">${FOLDER}<span class="ol-name">${name}</span><span class="ol-chev">${icon("chevron", 14)}</span></button>
       <button type="button" class="project-action" data-act="project-folder-menu" data-id="${key}" title="${t("Folder actions")}" aria-label="${t("Actions for “{name}”", { name })}">${icon("more", 15)}</button></div>
@@ -131,12 +135,28 @@ function steps(key) {
   return [at > 0 && { label: t("Move up"), icon: "up", act: "project-up", data }, at >= 0 && at < rows.length - 1 && { label: t("Move down"), icon: "down", act: "project-down", data }].filter(Boolean);
 }
 
-/** The first colour no folder has; then hues a golden angle apart. */
-function freshColor() {
-  const used = new Set(layout.folders.map(({ color }) => color)), free = COLORS.find(([color]) => !used.has(color));
-  for (let k = 0; !free; k++) { const color = `hue-${((310 + k * 137.508) % 360).toFixed(2)}`; if (!used.has(color)) return color; }
-  return free[0];
+function folderHue(color) {
+  const named = COLORS.find(([key]) => key === color);
+  return Number(named?.[2] ?? /^hue-(\d{1,3}\.\d{2})$/.exec(color)?.[1] ?? COLORS[0][2]) % 360;
 }
+
+function freshColor() {
+  const used = new Set(layout.folders.map(({ color }) => color));
+  const available = COLORS.find(([color]) => !used.has(color));
+  if (available) return available[0];
+  // Split the widest gap between existing hues, including the gap across 0°.
+  const hues = [...used].map(folderHue).sort((a, b) => a - b);
+  let widest = 0, middle = 0;
+  for (const [i, hue] of hues.entries()) {
+    const gap = (hues[i + 1] ?? hues[0] + 360) - hue;
+    if (gap > widest) {
+      widest = gap;
+      middle = hue + gap / 2;
+    }
+  }
+  return `hue-${(middle % 360).toFixed(2)}`;
+}
+
 async function editFolder(folder) {
   const colors = folder && html`<label class="field"><span>${t("Color")}</span><select id="project-folder-color">${!COLORS.some(([color]) => color === folder.color) && html`<option value="" selected>${t("Current hue")}</option>`}
     ${COLORS.map(([color, label]) => html`<option value="${color}" ${color === folder.color && "selected"}>${t(label)}</option>`)}</select></label>`;

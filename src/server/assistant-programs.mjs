@@ -51,7 +51,14 @@ const PROGRAMS = {
     name: "Claude Code", login: ["auth", "status", "--json"], signedIn: (said) => [/"loggedIn":\s*true/, /"authMethod":\s*"claude\.ai"/, /"subscriptionType":\s*"(?!free")\w/].every((part) => part.test(said)),
     list: [[...CLAUDE, "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"], `${JSON.stringify({ type: "control_request", request_id: "models", request: { subtype: "initialize" } })}\n`],
     models: (lines) => lines.flatMap(({ type, response }) => (type === "control_response" ? listed(response?.response?.models) : [])).map(({ value, resolvedModel, displayName, hidden }) => [!hidden && value !== "default" && (resolvedModel ?? value), displayName]),
-    question: (rules, data, model) => [[...CLAUDE, "--output-format", "json", ...model, "--system-prompt", rules], data],
+    question(rules, data, model) {
+      // Process arguments are visible to other programs. Only the fixed
+      // instructions belong there. The final block contains the person's rules.
+      const at = rules.indexOf("\n<arbeitsregeln>");
+      const system = at < 0 ? rules : rules.slice(0, at) + "\nDer Block <arbeitsregeln> steht am Anfang der Eingabe.";
+      const input = at < 0 ? data : rules.slice(at + 1) + "\n" + data;
+      return [[...CLAUDE, "--output-format", "json", ...model, "--system-prompt", system], input];
+    },
     answer: (lines) => lines.at(-1)?.subtype === "success" && !lines.at(-1).is_error && { text: lines.at(-1).result },
   },
 };
@@ -117,8 +124,9 @@ export function programs(home) {
           return new Map([[STANDARD[id], STANDARD[id]], ...offered.map(([model, label]) => [model, String(label || model)])]);
         },
         /** The answer to a conversation as text. Its content goes through the input: arguments can be seen by other programs. */
-        async ask(model, [{ content: rules }, ...messages], signal) {
+        async ask(model, [{ content: rules }, ...messages], signal, { authorize } = {}) {
           await checked(signal);
+          authorize?.();
           const { ok, stdout, all } = await run(file, home, question(`Nur ein JSON-Objekt zurückgeben. Keine Werkzeuge verwenden. ${rules}`, JSON.stringify(messages), model === STANDARD[id] ? [] : ["--model", model]), signal), said = ok && answer(linesOf(stdout));
           if (!said) throw LIMIT.test(all) ? new UserError(`${name} meldet ein Nutzungslimit. Nach der Freigabe erneut versuchen. Kein API-Wechsel.`, 429) : new UserError(`${name} konnte die Anfrage nicht abschließen. Anmeldung und Kontingent prüfen.`, 502);
           if (typeof said.text !== "string") throw new UserError(`${name} hat keine Antwort geliefert.`, 502);

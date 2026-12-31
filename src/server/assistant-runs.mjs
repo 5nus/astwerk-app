@@ -6,6 +6,8 @@ import { randomUUID } from "node:crypto";
 import { changedFiles, readAttachment, snapshot } from "./assistant-excerpt.mjs";
 import { suggestDescription } from "./assistant-description.mjs";
 import { inboxAssistant } from "./assistant-inbox.mjs";
+import { decodeNote, encodeCurrent, inkRevision, notes } from "./assistant-notes.mjs";
+import { assistantSkills } from "./assistant-skills.mjs";
 import { STANDARD, programs } from "./assistant-programs.mjs";
 import { NEEDS_KEY, keyTools, keyring, service } from "./assistant-services.mjs";
 import { probe, think, worthwhile } from "./assistant-talk.mjs";
@@ -34,17 +36,22 @@ const parse = (text) => { const value = JSON.parse(text ?? null); return value &
 /** `tested` is the choice that passed a test. `generation` grows with every change, so that a run notices one. */
 function configuration(db) {
   const { settings, tested, generation = 0 } = db.get("SELECT settings, tested, generation FROM assistant_config") ?? {};
-  return { enabled: false, provider: null, mode: "chatbot", model: "", read: false, ...parse(settings), tested: parse(tested), generation };
+  return { enabled: false, provider: null, mode: "chatbot", model: "", read: false, ideas: false, ...parse(settings), tested: parse(tested), generation };
 }
 const store = (db, column, value, step) => db.run(`INSERT INTO assistant_config (id, ${column}, generation) VALUES (1, ?1, ?2) ON CONFLICT (id) DO UPDATE SET ${column} = ?1, generation = generation + ?2`, JSON.stringify(value), step);
 const same = (one, other) => ["provider", "model", "mode"].every((key) => one?.[key] === other?.[key]);
 /** The state of a project that the assistant may read, or undefined. */
-const granted = (db, id) => (configuration(db).enabled ? db.get(`SELECT s.*, p.rev FROM assistant_state s JOIN projects p ON p.id = s.project_id
-  WHERE p.id = ? AND s.enabled = 1 AND p.trashed_at IS NULL AND p.archived_at IS NULL AND p.ai_access != 'none'`, id) : undefined);
+const granted = (db, id) => {
+  const { enabled, read } = configuration(db);
+  return enabled && read ? db.get(`SELECT s.*, p.rev,
+    CASE WHEN r.project_id IS NULL THEN 'rev/' || p.rev ELSE coalesce(json_extract(r.state, '$.epoch'), 0) END AS grantVersion
+    FROM assistant_state s JOIN projects p ON p.id = s.project_id LEFT JOIN project_reviews r ON r.project_id = p.id
+    WHERE p.id = ? AND s.enabled = 1 AND p.trashed_at IS NULL AND p.archived_at IS NULL AND p.ai_access != 'none'`, id) : undefined;
+};
 const mark = (db, id, columns, ...values) => db.run(`UPDATE assistant_state SET ${columns} WHERE project_id = ?`, ...values, id);
 
-function save(db, { enabled, provider, mode, model, read, projects: chosen }) {
-  const before = configuration(db);
+function save(db, { enabled, provider, mode, model, read, projects: chosen, ideas: requested }) {
+  const before = configuration(db), ideas = enabled && requested !== undefined ? requested : before.ideas;
   if (enabled) {
     if (!mode || !model || !read) refuse("Bitte Modell, Betriebsart und Leseberechtigung auswählen.");
     if (!same(before.tested, { provider, model, mode })) refuse("Bitte zuerst die Verbindung testen.");
@@ -60,24 +67,31 @@ function save(db, { enabled, provider, mode, model, read, projects: chosen }) {
   const filing = {};
   if (enabled && before.enabled && same(before, { provider, mode, model }))
     for (const id of chosen) if (before.filing?.[id]) filing[id] = before.filing[id];
-  store(db, "settings", enabled ? { enabled, provider, mode, model, read, filing } : { enabled, provider: before.provider, mode: before.mode, model: before.model, read: false }, 1);
+  store(db, "settings", enabled ? { enabled, provider, mode, model, read, filing, ideas } : { enabled, ideas, provider: before.provider, mode: before.mode, model: before.model, read: false }, 1);
 }
 
 // ── Notes at the map ────────────────────────────────────────
 
-const notesOf = (db, id, status = "%") => db.all("SELECT id, text, refs, created_at AS createdAt, status, x, y FROM assistant_ink WHERE project_id = ? AND status LIKE ? ORDER BY id DESC", id, status).map((note) => ({ ...note, refs: JSON.parse(note.refs) }));
-const hiddenOf = (db, id) => notesOf(db, id, "hidden").map(({ id, text }) => ({ id, text })), setStatus = (db, note, status) => db.run("UPDATE assistant_ink SET status = ? WHERE id = ?", status, note);
-const hideBeyond = (db, id, kept) => { for (const note of notesOf(db, id, "visible").slice(kept)) setStatus(db, note.id, "hidden"); };
+const hiddenOf = (db, id) => db.all("SELECT id, text FROM assistant_ink WHERE project_id = ? AND status = 'hidden' ORDER BY id DESC", id)
+  .map(({ id, text }) => ({ id, text: decodeNote(text).text }));
+const setStatus = (db, note, status) => db.run("UPDATE assistant_ink SET status = ? WHERE id = ?", status, note);
+const hideBeyond = (db, id, kept) => db.run("UPDATE assistant_ink SET status = 'hidden' WHERE id IN (SELECT id FROM assistant_ink WHERE project_id = ? AND status = 'visible' ORDER BY id DESC LIMIT -1 OFFSET ?)", id, kept);
 /** What the map of a project shows. `pending`: something changed since the last look. */
 export function view(db, id) {
-  const { rev } = projectOf(db, id), state = granted(db, id);
-  return { annotations: notesOf(db, id, "visible"), enabled: !!state, pending: !!state && state.revision !== rev, running: state?.expires > Date.now() };
+  return db.read(() => {
+    const { rev } = projectOf(db, id), state = granted(db, id);
+    return { inkRevision: inkRevision(db, id, rev), annotations: notes(db, id, { verify: !!state }),
+      enabled: !!state, pending: !!state && state.revision !== rev, running: state?.expires > Date.now() };
+  });
 }
 const STATUS = { hide: "hidden", discard: "discarded", todo: "todo", note: "note" };
 export const NOTE_ACTIONS = ["move", ...Object.keys(STATUS)];
 /** Moves a note, puts it away or turns it into an entry of the project. */
 export const editNote = (db, id, note, { action, x, y }) => db.write(() => {
-  const { text } = projectOf(db, id) && notesOf(db, id, "visible").find((each) => each.id === note) || refuse("Anmerkung nicht mehr verfügbar.", 409), title = prefix(text.split(/(?<=[.!?])\s/)[0], 180) || "Ohne Titel";
+  projectOf(db, id);
+  const row = db.get("SELECT text FROM assistant_ink WHERE project_id = ? AND id = ? AND status = 'visible'", id, note) || refuse("Anmerkung nicht mehr verfügbar.", 409);
+  const { text, observation, action: step } = decodeNote(row.text);
+  const title = prefix((action === "todo" ? step : observation) || text.split(/(?<=[.!?])\s/)[0], 180) || "Ohne Titel";
   if (action === "move") db.run("UPDATE assistant_ink SET x = ?, y = ? WHERE id = ?", x ?? refuse("Ungültige Position."), y ?? refuse("Ungültige Position."), note);
   else setStatus(db, note, STATUS[action]);
   if (["todo", "note"].includes(action)) addItem(db, id, { kind: action === "todo" ? "task" : "note", title, body: title === text ? "" : text });
@@ -105,11 +119,17 @@ function claim(db, id) {
   const reached = limit(db, id);
   if (reached) return void mark(db, id, "error = ?", reached);
   mark(db, id, "lease = ?, expires = ?", lease, Date.now() + RUN + 5000);
-  return { ...configuration(db), id, rev, lease, state: found, before, notes: notesOf(db, id) };
+  return { ...configuration(db), id, rev, lease, grantVersion: state.grantVersion, state: found, before, notes: notes(db, id, { history: true }) };
 }
 /** Whether a run may go on; the person can change their mind at any time. */
-const holds = (db, { id, lease, generation, state }) => configuration(db).generation === generation && granted(db, id)?.lease === lease
-  && (!state || (rulesOf(db, id).version === state.checkpoint.rules && currentVision(db, id).vision_key === state.vision_key));
+const holds = (db, { id, lease, generation, state, grantVersion }) => db.read(() => {
+  const grant = granted(db, id);
+  if (!grant || grant.lease !== lease || grant.expires <= Date.now() || configuration(db).generation !== generation) return false;
+  // The revocation trigger changes the project epoch even when access has
+  // already been restored. Never continue a previous read under a new grant.
+  return !state || grant.grantVersion === grantVersion && rulesOf(db, id).version === state.checkpoint.rules
+    && currentVision(db, id).vision_key === state.vision_key;
+});
 /** Keeps what a run brought and ends it. Only after a success the next one starts from the state this one saw. */
 function finish(db, job, note, failure) {
   const { id, rev, mode, lease, state: { checkpoint } } = job, model = job.provider === "ollama" ? job.model : `${job.provider}/${job.model}`;
@@ -117,12 +137,13 @@ function finish(db, job, note, failure) {
   if (holds(db, job)) {
     if (failure) mark(db, id, "error = ?", textOf(failure));
     else {
-      if (note) newId = Number(db.run("INSERT INTO assistant_ink (project_id, created_at, model, mode, hash, text, refs, status) VALUES (?, ?, ?, ?, ?, ?, ?, 'visible')", id, now(), model, mode, checkpoint.hash, note.text, JSON.stringify(note.refs)).lastInsertRowid);
+      const encoded = note && encodeCurrent(db, id, job.state, note, note.proof);
+      if (encoded) newId = Number(db.run("INSERT INTO assistant_ink (project_id, created_at, model, mode, hash, text, refs, status) VALUES (?, ?, ?, ?, ?, ?, ?, 'visible')", id, now(), model, mode, checkpoint.hash, encoded, JSON.stringify(note.refs)).lastInsertRowid);
       hideBeyond(db, id, SHOWN);
       mark(db, id, "checkpoint = ?, last_success = ?, revision = ?, error = NULL", JSON.stringify(checkpoint), now(), rev);
     }
     recordEvents(db, new Map(), { actor: "Projektassistent", model, channel: "assistant", operation: newId ? "assistant_annotation" : "assistant_analysis",
-      visionChecks: note?.visionCheck && new Map([[id, note.visionCheck]]), keys: new Map(), targets: new Map([[id, []]]) }, failure);
+      visionChecks: newId && note?.visionCheck && new Map([[id, note.visionCheck]]), keys: new Map(), targets: new Map([[id, []]]) }, failure);
   }
   release(db, lease);
   return newId;
@@ -143,12 +164,13 @@ export function projectAssistant(db, { home, closing, request, tools = home ? nu
     const { provider, model, state, before } = job, check = () => holds(db, job) || refuse("Freigabe geändert.", 403);
     let note = null, failure = null;
     try {
+      const analysis = { ...job, skills: assistantSkills(job.ideas) };
       const source = open(provider, await keyOf(provider));
       if (!(await source.models(signal)).has(model)) refuse("Modell ist nicht mehr verfügbar.");
-      const ask = (messages) => check() && source.ask(model, messages, signal), read = (item) => check() && readAttachment(db, item);
+      const ask = (messages) => check() && source.ask(model, messages, signal, { reviewNotes: true, authorize: check }), read = (item) => check() && readAttachment(db, item);
       for (const item of changedFiles(state, before).slice(0, 2)) await read(item);
-      const draft = await think(job, ask, read);
-      if (draft) note = await worthwhile(job, draft, ask);
+      const draft = await think(analysis, ask, read);
+      if (draft) note = await worthwhile(analysis, draft, ask);
     } catch (error) { failure = error; }
     if (closing.aborted) refuse("Astwerk wird beendet.", 503);
     const newId = db.write(() => finish(db, job, note, failure));
@@ -199,7 +221,7 @@ export function projectAssistant(db, { home, closing, request, tools = home ? nu
         if (!(await source.models(signal)).has(model)) refuse("Modell ist nicht mehr verfügbar.");
       }
       check();
-      return source.ask(model, messages, signal);
+      return source.ask(model, messages, signal, { authorize: check });
     };
     const run = Promise.resolve().then(() => work(ask)).then(result => { check(); return result; }).finally(() => {
       active = null;

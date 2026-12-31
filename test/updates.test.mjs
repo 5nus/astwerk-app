@@ -8,6 +8,8 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { compareVersions, installers, platformOf } from "../src/shared/release.mjs";
+import { packageCatalog, publishSkills } from "../src/server/skill-update.mjs";
+import { BUNDLED_SKILLS, loadBundledSkill, skillCatalog } from "../src/server/skills.mjs";
 import { signedBytes, updater } from "../src/server/updates.mjs";
 import { RELEASES } from "../src/server/version.mjs";
 import { startInstance } from "../tools/instance.mjs";
@@ -283,6 +285,7 @@ test("a prepared release is complete, signed and never overwritten", async (t) =
   assert.deepEqual(listed.map(({ url }) => url.slice(releases.downloads.length)), ["2.0.0/Astwerk-Linux-x64.AppImage", "2.0.0/Astwerk-Windows-x64.exe", "2.0.0/Astwerk-macOS-arm64.dmg", "2.0.0/Astwerk-macOS-arm64.zip"]);
   assert.equal(path.relative(target, feed), path.join("pages", "updates", "stable.json"));
   assert.ok(fs.statSync(feed).size < 3000);
+  assert.deepEqual(JSON.parse(fs.readFileSync(feed)).skillDigests, Object.fromEntries(BUNDLED_SKILLS.map(name => [name, loadBundledSkill(name).digest])));
   assert.equal((await check(target, releases)).version, "2.0.0");
   await assert.rejects(build(wanted), /gibt es schon/);
   fs.appendFileSync(path.join(target, "r2", "2.0.0", "Astwerk-Windows-x64.exe"), "x");
@@ -473,4 +476,41 @@ test("N10: update refusal on a private 12 MiB volume leaves space to write and r
     'mount -t tmpfs -o size=12m tmpfs "$1" && exec "$2" --input-type=module -e "$3" "$1/data" "$4" "$5"',
     "sh", temp, process.execPath, script, release, own.text], { env: { ...process.env, ASTWERK_ENV: "test" }, timeout: 15000, encoding: "utf8" });
   assert.equal(child.status, 0, child.stderr);
+});
+
+test("an older packaged process accepts a complete signed skill update only after installation", t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "astwerk-updated-board-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const db = { dir }, folder = path.join(dir, "updates"), file = path.join(dir, "verbindungen/skills.bundle");
+  const source = { feed: "https://example.org/stable.json", downloads: "https://example.org/downloads/", keys: { a: own.text } };
+  const skills = packageCatalog(db, { version: "1.0.0", keys: source.keys });
+  const first = skills();
+  assert.equal(first, skillCatalog());
+  const skillDigests = Object.fromEntries(BUNDLED_SKILLS.map(name => [name, loadBundledSkill(name).digest]));
+  const release = { version: "1.1.0", packages: [], skillDigests };
+  fs.mkdirSync(folder);
+  fs.writeFileSync(path.join(folder, "version.json"), signed(release));
+  const setup = version => updater({ source, version, folder, onInstalledRelease: (text, digests) => publishSkills(db, text, digests) });
+  setup("1.0.0");
+  assert.ok(!fs.existsSync(file));
+  setup("1.1.0");
+  const valid = fs.readFileSync(file), bundle = JSON.parse(valid);
+  bundle.files.astwerk = Buffer.from("unsigned text").toString("base64");
+  fs.writeFileSync(file, JSON.stringify(bundle));
+  assert.equal(skills(), first);
+  fs.writeFileSync(file, valid);
+  const updated = skills();
+  assert.notEqual(updated, first);
+  assert.equal(updated.instructions, first.instructions);
+  const newer = JSON.parse(valid), bytes = Buffer.concat([Buffer.from(newer.files.astwerk, "base64"), Buffer.from("\nNew installation.")]);
+  newer.files.astwerk = bytes.toString("base64");
+  const next = { ...release, version: "1.2.0", skillDigests: { ...skillDigests, astwerk: "sha256:" + createHash("sha256").update(bytes).digest("hex") } };
+  newer.manifest = signed(next, ["a", foreign]);
+  fs.writeFileSync(file, JSON.stringify(newer));
+  assert.equal(skills(), updated);
+  newer.manifest = signed(next);
+  fs.writeFileSync(file, JSON.stringify(newer));
+  assert.match(skills().instructions, /New installation/);
+  fs.writeFileSync(file, valid);
+  assert.match(skills().instructions, /New installation/);
 });
